@@ -29,8 +29,8 @@ targets:
       path: Outro/Info.plist
       properties:
         CFBundleDisplayName: Outro
-        CFBundleShortVersionString: "0.3.0"
-        CFBundleVersion: "4"
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "5"
         # Outro connects to the user's own self-hosted Navidrome server,
         # which on a home LAN typically serves plain http with no TLS
         # certificate. ATS must allow those loads or login can never work
@@ -58,5 +58,5 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.outro.ios
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "4"
+        MARKETING_VERSION: "0.4.0"
+        CURRENT_PROJECT_VERSION: "5"
