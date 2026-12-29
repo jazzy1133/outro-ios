@@ -1,11 +1,17 @@
 # Outro for iOS
 
 Native SwiftUI Navidrome/Subsonic music client for iOS — companion to
-[Outro for Android](https://github.com/jazzy1133/outro). Midnight/brass
-design, lit hero buttons, calm motion, Plus Jakarta Sans (OFL, see
+[Outro for Android](https://github.com/jazzy1133/outro). Classic black design (true black, neutral grays,
+brass accent by default with a user accent picker), lit hero buttons, calm motion, Plus Jakarta Sans (OFL, see
 `Outro/Resources/plus-jakarta-sans-OFL.txt`).
 
-Status: **0.4.0 full build.** Login (Keychain), Home (Top Pick, Continue
+Status: **0.5.0.** Classic black + accent picker (brass default,
+curated + custom colours, live preview), glass transparency
+(mini-player, tab bar, sheets, artwork-tinted player), Playing Next
+queue (reorder, swipe remove, clear, save as playlist, next preview),
+sorted searchable Settings with icon rows, offline mode, Recently
+Added grid, playlist/artist filters, album/artist radio, persisted
+playback speed. Plus the 0.4.0 full build: Login (Keychain), Home (Top Pick, Continue
 Listening, Pinned, rails, Heavy Rotation), Library (playlists with
 create/add/remove/rename/delete, favorites, loved albums/artists, artists
 with top songs + related, albums/songs with sorts + grid density, genres,
