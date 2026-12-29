@@ -1,0 +1,36 @@
+name: OutroSpike
+options:
+  bundleIdPrefix: app.outro
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  OutroSpike:
+    type: application
+    platform: iOS
+    sources:
+      - path: OutroSpike/Sources
+      - path: OutroSpike/Resources/tone.wav
+        buildPhase: resources
+      - path: OutroSpike/Resources/AppIcon.png
+        buildPhase: resources
+    info:
+      path: OutroSpike/Info.plist
+      properties:
+        CFBundleDisplayName: Outro Spike
+        CFBundleShortVersionString: "0.1"
+        CFBundleVersion: "1"
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        CFBundleIcons:
+          CFBundlePrimaryIcon:
+            CFBundleIconFiles:
+              - AppIcon
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.outro.spike
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
