@@ -20,6 +20,11 @@ final class AppSettings: ObservableObject {
     @Published var eqPreset: String { didSet { d.set(eqPreset, forKey: "eqPreset") } }
     @Published var lyricsOffset: Double { didSet { d.set(lyricsOffset, forKey: "lyricsOffset") } }
     @Published var pinnedIds: [String] { didSet { d.set(pinnedIds, forKey: "pinnedIds") } }
+    @Published var accentId: String { didSet { d.set(accentId, forKey: "accentId") } }
+    @Published var accentCustomHex: String { didSet { d.set(accentCustomHex, forKey: "accentCustomHex") } }
+    @Published var glassEnabled: Bool { didSet { d.set(glassEnabled, forKey: "glassEnabled") } }
+    @Published var hapticsEnabled: Bool { didSet { d.set(hapticsEnabled, forKey: "hapticsEnabled") } }
+    @Published var offlineMode: Bool { didSet { d.set(offlineMode, forKey: "offlineMode") } }
 
     private init() {
         autoDownload = d.object(forKey: "autoDownload") as? Bool ?? true
@@ -33,6 +38,11 @@ final class AppSettings: ObservableObject {
         eqPreset = d.string(forKey: "eqPreset") ?? "flat"
         lyricsOffset = d.object(forKey: "lyricsOffset") as? Double ?? 0
         pinnedIds = d.stringArray(forKey: "pinnedIds") ?? []
+        accentId = d.string(forKey: "accentId") ?? "brass"
+        accentCustomHex = d.string(forKey: "accentCustomHex") ?? "E8B04B"
+        glassEnabled = d.object(forKey: "glassEnabled") as? Bool ?? true
+        hapticsEnabled = d.object(forKey: "hapticsEnabled") as? Bool ?? true
+        offlineMode = d.object(forKey: "offlineMode") as? Bool ?? false
     }
 
     func togglePin(_ id: String) {
@@ -47,6 +57,8 @@ final class AppSettings: ObservableObject {
         var crossfadeSeconds: Double; var gridColumns: Int
         var albumSort: String; var songSort: String
         var eqPreset: String; var lyricsOffset: Double; var pinnedIds: [String]
+        var accentId: String?; var accentCustomHex: String?
+        var glassEnabled: Bool?; var hapticsEnabled: Bool?
     }
     func exportData() -> Data? {
         try? JSONEncoder().encode(Export(
@@ -63,6 +75,10 @@ final class AppSettings: ObservableObject {
         crossfadeSeconds = e.crossfadeSeconds; gridColumns = min(3, max(2, e.gridColumns))
         albumSort = e.albumSort; songSort = e.songSort; eqPreset = e.eqPreset
         lyricsOffset = e.lyricsOffset; pinnedIds = e.pinnedIds
+        if let v = e.accentId { accentId = v }
+        if let v = e.accentCustomHex { accentCustomHex = v }
+        if let v = e.glassEnabled { glassEnabled = v }
+        if let v = e.hapticsEnabled { hapticsEnabled = v }
         return true
     }
 }
