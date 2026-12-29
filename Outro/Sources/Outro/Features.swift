@@ -145,7 +145,7 @@ struct AddToPlaylistSheet: View {
             }
             .task { playlists = (try? await app.client?.playlists()) ?? [] }
         }
-        .presentationBackground(Palette.midnight)
+        .presentationBackground(.ultraThinMaterial)
     }
 
     private func create() async {
@@ -195,7 +195,7 @@ struct MixesView: View {
                 (try await client.starred().song ?? []).shuffled()
             },
             Mix(id: "discover", title: "Discover Mix", subtitle: "Random corners of your library",
-                icon: "sparkles", color: Palette.violet) { client in
+                icon: "sparkles", color: Palette.elevated) { client in
                 try await client.randomSongs(size: 60)
             },
             Mix(id: "recent", title: "Fresh Mix", subtitle: "From recently added albums",
@@ -210,7 +210,7 @@ struct MixesView: View {
                 return songs.shuffled()
             },
             Mix(id: "heavy", title: "Heavy Rotation Mix", subtitle: "What you play most",
-                icon: "flame.fill", color: Palette.violet) { client in
+                icon: "flame.fill", color: Palette.elevated) { client in
                 let albums = try await client.albumList(type: "frequent", size: 12)
                 var songs: [Song] = []
                 for album in albums.prefix(6) {
@@ -309,7 +309,7 @@ struct RadioView: View {
                                 .font(.system(size: 18, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 52, height: 52)
-                                .background(Palette.violet)
+                                .background(Palette.elevated)
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             Text(station.name).font(.outro(16, weight: .semibold))
                                 .foregroundStyle(Palette.textPrimary)
@@ -638,7 +638,7 @@ struct LyricsSearchSheet: View {
                 }
             }
         }
-        .presentationBackground(Palette.midnight)
+        .presentationBackground(.ultraThinMaterial)
     }
     private func run() async {
         searching = true
