@@ -327,7 +327,7 @@ struct HomeView: View {
 
     private func topPick(_ album: Album) -> some View {
         ZStack(alignment: .bottomLeading) {
-            Artwork(coverArt: album.coverArt, size: 340, corner: 22)
+            Artwork(coverArt: album.coverArt, size: 362, corner: 22)
                 .frame(maxWidth: .infinity)
             LinearGradient(colors: [.clear, .black.opacity(0.82)],
                            startPoint: .center, endPoint: .bottom)
@@ -869,7 +869,10 @@ struct SearchView: View {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { results = nil; return }
         searching = true; error = nil
-        do { results = try await app.client?.search(q) }
+        do {
+            let found = try await app.client?.search(q)
+            if q == query.trimmingCharacters(in: .whitespaces) { results = found }
+        }
         catch {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }

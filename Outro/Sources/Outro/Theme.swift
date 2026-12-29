@@ -178,7 +178,7 @@ struct MarqueeText: View {
                 .onChange(of: text) { _, _ in start(overflow: overflow) }
                 .onAppear { start(overflow: overflow) }
         }
-        .frame(height: 26)
+        .frame(height: 34)
     }
     private func start(overflow: CGFloat) {
         offset = 0
