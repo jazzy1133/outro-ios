@@ -20,6 +20,7 @@ final class EQProcessor {
     private let gainsDb: [Double]
     private let frequencies: [Double] = [60, 230, 910, 3600, 14000]
     private var sampleRate: Double = 44100
+    var format = AudioStreamBasicDescription()
     private var preparedChannels = 0
 
     init(preset: String) {
@@ -107,7 +108,12 @@ enum EQTap {
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 Unmanaged<EQProcessor>.fromOpaque(storage).release()
             },
-            prepare: { _, _, _ in },
+            prepare: { tap, _, processingFormat in
+                let storage = MTAudioProcessingTapGetStorage(tap)
+                let processor = Unmanaged<EQProcessor>.fromOpaque(storage)
+                    .takeUnretainedValue()
+                processor.format = processingFormat.pointee
+            },
             unprepare: { _ in },
             process: { tap, numberFrames, _, bufferListInOut, numberFramesOut, flagsOut in
                 var flags: MTAudioProcessingTapFlags = 0
@@ -115,14 +121,10 @@ enum EQTap {
                     tap, numberFrames, bufferListInOut, &flags, nil, numberFramesOut)
                 guard status == noErr else { return }
                 flagsOut.pointee = flags
-                var format = AudioStreamBasicDescription()
-                var formatSize = MemoryLayout<AudioStreamBasicDescription>.size
-                guard MTAudioProcessingTapGetSourceAudioFormat(tap, &format, &formatSize) == noErr
-                else { return }
                 let storage = MTAudioProcessingTapGetStorage(tap)
                 let processor = Unmanaged<EQProcessor>.fromOpaque(storage)
                     .takeUnretainedValue()
-                processor.process(bufferList: bufferListInOut, format: format)
+                processor.process(bufferList: bufferListInOut, format: processor.format)
             })
         var tap: MTAudioProcessingTap?
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
