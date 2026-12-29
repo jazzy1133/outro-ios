@@ -27,7 +27,7 @@ struct RootView: View {
 /// Transparency / glass off).
 func configureTabBar() {
     let appearance = UITabBarAppearance()
-    let glass = AppSettings.shared.glassEnabled
+    let glass = (UserDefaults.standard.object(forKey: "glassEnabled") as? Bool ?? true)
         && !UIAccessibility.isReduceTransparencyEnabled
     if glass {
         appearance.configureWithDefaultBackground()
