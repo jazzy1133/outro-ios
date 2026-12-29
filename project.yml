@@ -29,8 +29,16 @@ targets:
       path: Outro/Info.plist
       properties:
         CFBundleDisplayName: Outro
-        CFBundleShortVersionString: "0.2"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.2.1"
+        CFBundleVersion: "3"
+        # Outro connects to the user's own self-hosted Navidrome server,
+        # which on a home LAN typically serves plain http with no TLS
+        # certificate. ATS must allow those loads or login can never work
+        # for LAN servers; https is still used for public hosts.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Outro connects to your Navidrome server on your local network.
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
@@ -50,5 +58,5 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.outro.ios
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.2"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: "3"
