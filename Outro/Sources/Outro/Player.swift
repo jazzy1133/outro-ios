@@ -22,6 +22,7 @@ final class AppState: ObservableObject {
             credentials = creds
             client = SubsonicClient(credentials: creds)
             player.attach(client: client)
+            DownloadManager.shared.attach(client: client)
             player.restoreQueue()
         }
     }
@@ -30,6 +31,7 @@ final class AppState: ObservableObject {
         credentials = creds
         client = SubsonicClient(credentials: creds)
         player.attach(client: client)
+        DownloadManager.shared.attach(client: client)
     }
     func logout() {
         player.stopAndClear()
@@ -51,6 +53,12 @@ final class PlayerEngine: ObservableObject {
     @Published var speed: Float = 1.0
     @Published var isBuffering = false
     @Published var errorMessage: String?
+    @Published var sleepMinutes: Int = 0          // 0 = off
+    @Published var sleepAtTrackEnd = false
+    private var sleepTask: Task<Void, Never>?
+    private var autoDownloadTask: Task<Void, Never>?
+    private var fadeTask: Task<Void, Never>?
+    private var crossfadeArmedFor: String?
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
     var maxBitrate: Int {
@@ -287,10 +295,17 @@ final class PlayerEngine: ObservableObject {
     // MARK: Item management
 
     private func makeItem(_ song: Song) -> AVPlayerItem? {
+        if let local = DownloadManager.shared.localURL(for: song.id) {
+            let item = AVPlayerItem(url: local)
+            itemSong[ObjectIdentifier(item)] = song.id
+            EQTap.attach(to: item, preset: AppSettings.shared.eqPreset)
+            return item
+        }
         guard let client, let url = client.streamURL(songId: song.id, maxBitrate: maxBitrate)
         else { return nil }
         let item = AVPlayerItem(url: url)
         itemSong[ObjectIdentifier(item)] = song.id
+        EQTap.attach(to: item, preset: AppSettings.shared.eqPreset)
         return item
     }
 
@@ -356,6 +371,11 @@ final class PlayerEngine: ObservableObject {
     }
 
     private func itemEnded(_ item: AVPlayerItem?) {
+        if sleepAtTrackEnd {
+            sleepAtTrackEnd = false
+            pause()
+            return
+        }
         // AVQueuePlayer auto-advances when a next item is preloaded.
         if avPlayer.currentItem != nil, avPlayer.currentItem !== item {
             if index + 1 < queue.count { index += 1 }
@@ -381,6 +401,16 @@ final class PlayerEngine: ObservableObject {
         duration = song.durationSeconds
         scrobbledCurrent = false
         nowPlayingArtwork = nil
+        applyReplayGain(song)
+        DownloadManager.shared.markPlayed(song.id)
+        PlayStats.shared.record(song)
+        autoDownloadTask?.cancel()
+        let songCopy = song
+        autoDownloadTask = Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled, self.current?.id == songCopy.id, self.isPlaying else { return }
+            DownloadManager.shared.autoDownloadIfEnabled(songCopy)
+        }
         updateNowPlaying()
         persistQueue()
         if scrobbling {
@@ -402,6 +432,7 @@ final class PlayerEngine: ObservableObject {
             if d.isFinite, d > 0 { duration = d }
             isBuffering = item.isPlaybackBufferEmpty && isPlaying
         }
+        maybeCrossfade()
         if scrobbling, !scrobbledCurrent, let song = current, duration > 30,
            elapsed >= min(duration / 2, 240) {
             scrobbledCurrent = true
@@ -423,6 +454,100 @@ final class PlayerEngine: ObservableObject {
         ]
         if let art = nowPlayingArtwork { info[MPMediaItemPropertyArtwork] = art }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: Sleep / gain / fade
+
+    func setSleep(minutes: Int) {
+        sleepMinutes = minutes
+        sleepAtTrackEnd = false
+        sleepTask?.cancel()
+        guard minutes > 0 else { return }
+        sleepTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(minutes) * 60_000_000_000)
+            guard !Task.isCancelled else { return }
+            // Gentle 8-second fade, then pause.
+            for step in stride(from: 10, through: 0, by: -1) {
+                self.avPlayer.volume = Float(step) / 10 * self.baseVolume
+                try? await Task.sleep(nanoseconds: 800_000_000)
+            }
+            self.pause()
+            self.avPlayer.volume = self.baseVolume
+            self.sleepMinutes = 0
+        }
+    }
+    func setSleepAtTrackEnd() {
+        sleepTask?.cancel(); sleepMinutes = 0; sleepAtTrackEnd = true
+    }
+    func cancelSleep() {
+        sleepTask?.cancel(); sleepMinutes = 0; sleepAtTrackEnd = false
+    }
+
+    private var baseVolume: Float = 1
+    private func applyReplayGain(_ song: Song) {
+        let mode = AppSettings.shared.replayGainMode
+        var gainDb: Double?
+        if mode == "track" { gainDb = song.replayGain?.trackGain }
+        else if mode == "album" { gainDb = song.replayGain?.albumGain ?? song.replayGain?.trackGain }
+        if let g = gainDb {
+            // Reference -14 LUFS-ish headroom: attenuate only, never boost past 1.
+            baseVolume = Float(min(1.0, pow(10.0, (g - 2.0) / 20.0)))
+        } else {
+            baseVolume = 1
+        }
+        if fadeTask == nil { avPlayer.volume = baseVolume }
+    }
+
+    /// Fade transition (AVQueuePlayer has one output; true overlap would
+    /// need a second player and risks queue state). Fades out over the
+    /// configured seconds, advances, fades back in.
+    private func maybeCrossfade() {
+        let fade = AppSettings.shared.crossfadeSeconds
+        guard fade > 0, isPlaying, duration > fade + 5,
+              repeatMode != .one, index + 1 < queue.count,
+              let song = current, crossfadeArmedFor != song.id,
+              duration - elapsed <= fade else { return }
+        crossfadeArmedFor = song.id
+        fadeTask?.cancel()
+        fadeTask = Task {
+            let steps = 20
+            for step in stride(from: steps, through: 0, by: -1) {
+                guard !Task.isCancelled else { return }
+                self.avPlayer.volume = self.baseVolume * Float(step) / Float(steps)
+                try? await Task.sleep(nanoseconds: UInt64(fade / Double(steps) * 1_000_000_000))
+            }
+            self.next()
+            for step in 0...steps {
+                guard !Task.isCancelled else { return }
+                self.avPlayer.volume = self.baseVolume * Float(step) / Float(steps)
+                try? await Task.sleep(nanoseconds: 60_000_000)
+            }
+            self.avPlayer.volume = self.baseVolume
+            self.fadeTask = nil
+        }
+    }
+
+    /// Internet radio: single live stream, no queue semantics.
+    func playRadio(_ station: RadioStation) {
+        guard let url = URL(string: station.streamUrl) else {
+            errorMessage = "That station address doesn't look right."
+            return
+        }
+        configureSessionIfNeeded()
+        queue = []; index = -1
+        avPlayer.removeAllItems()
+        let item = AVPlayerItem(url: url)
+        avPlayer.insert(item, after: nil)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        avPlayer.rate = 1
+        isPlaying = true
+        elapsed = 0; duration = 0
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle: station.name,
+            MPMediaItemPropertyArtist: "Internet radio",
+            MPNowPlayingInfoPropertyPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+        ]
     }
 
     // MARK: Persistence
