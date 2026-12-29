@@ -95,6 +95,10 @@ struct PlayerView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State private var showQueue = false
     @State private var scrubbing: Double?
+    @State private var showLyrics = false
+    @State private var showAddToPlaylist = false
+    @State private var realPeaks: [CGFloat]?
+    @ObservedObject var downloads = DownloadManager.shared
 
     var body: some View {
         ZStack {
@@ -129,10 +133,21 @@ struct PlayerView: View {
 
                         transport
                         actions(song: song)
+                        if showLyrics {
+                            LyricsView(song: song)
+                                .frame(height: 430)
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .padding(.horizontal, 14)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
                         Color.clear.frame(height: 30)
                     }
                 }
                 .animation(.easeInOut(duration: 0.3), value: song.id)
+                .animation(.spring(response: 0.5, dampingFraction: 0.88), value: showLyrics)
+                .task(id: song.id) {
+                    realPeaks = await WaveformPeaks.peaks(songId: song.id)
+                }
             } else {
                 EmptyState(icon: "music.note", title: "Nothing playing",
                            message: "Pick a song and it will show up here.")
@@ -160,7 +175,7 @@ struct PlayerView: View {
         return VStack(spacing: 8) {
             GeometryReader { geo in
                 let bars = 48
-                let heights = barHeights(seed: song.id, count: bars)
+                let heights = realPeaks ?? barHeights(seed: song.id, count: bars)
                 HStack(alignment: .center, spacing: 3) {
                     ForEach(0..<bars, id: \.self) { i in
                         let filled = Double(i) / Double(bars) <= elapsed / duration
@@ -319,6 +334,96 @@ struct PlayerView: View {
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Up next queue")
+        }
+        HStack(spacing: 26) {
+            Button {
+                haptic()
+                withAnimation { showLyrics.toggle() }
+            } label: {
+                Image(systemName: "quote.bubble.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(showLyrics ? Palette.brass : Palette.textSecondary)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Lyrics")
+
+            Button {
+                haptic()
+                if downloads.isDownloaded(song.id) {
+                    downloads.delete(song.id)
+                } else {
+                    downloads.download(song, manual: true)
+                }
+            } label: {
+                if downloads.isDownloading(song.id) {
+                    ProgressView().tint(Palette.brass).frame(width: 44, height: 44)
+                } else {
+                    Image(systemName: downloads.isDownloaded(song.id)
+                          ? "arrow.down.circle.fill" : "arrow.down.circle")
+                        .font(.system(size: 21))
+                        .foregroundStyle(downloads.isDownloaded(song.id)
+                                         ? Palette.brass : Palette.textSecondary)
+                        .frame(width: 44, height: 44)
+                }
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel(downloads.isDownloaded(song.id) ? "Remove download" : "Download song")
+
+            Menu {
+                Button("Off") { app.player.cancelSleep() }
+                Button("End of track") { app.player.setSleepAtTrackEnd() }
+                ForEach([5, 15, 30, 45, 60], id: \.self) { m in
+                    Button("\(m) minutes") { app.player.setSleep(minutes: m) }
+                }
+            } label: {
+                Image(systemName: app.player.sleepMinutes > 0 || app.player.sleepAtTrackEnd
+                      ? "moon.fill" : "moon")
+                    .font(.system(size: 20))
+                    .foregroundStyle(app.player.sleepMinutes > 0 || app.player.sleepAtTrackEnd
+                                     ? Palette.brass : Palette.textSecondary)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Sleep timer")
+
+            Menu {
+                Button { showAddToPlaylist = true } label: {
+                    Label("Add to playlist…", systemImage: "music.note.list")
+                }
+                Button {
+                    Task {
+                        if let similar = try? await app.client?.similarSongs(id: song.id),
+                           !similar.isEmpty {
+                            app.player.play(songs: [song] + similar)
+                        }
+                    }
+                    haptic(.medium)
+                } label: {
+                    Label("Start song radio", systemImage: "antenna.radiowaves.left.and.right")
+                }
+                if let artist = song.artist {
+                    Button {
+                        Task {
+                            if let top = try? await app.client?.topSongs(artist: artist),
+                               !top.isEmpty {
+                                app.player.play(songs: top)
+                            }
+                        }
+                    } label: {
+                        Label("More from \(artist)", systemImage: "person")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("More options")
+        }
+        .sheet(isPresented: $showAddToPlaylist) {
+            AddToPlaylistSheet(songs: [song]).environmentObject(app)
         }
     }
 }
