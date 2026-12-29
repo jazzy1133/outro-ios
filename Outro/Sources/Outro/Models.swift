@@ -50,10 +50,11 @@ struct Song: Codable, Identifiable, Hashable {
     var suffix: String?
     var playCount: Int?
     var starred: String?
+    var replayGain: ReplayGain?
     var isStarred: Bool { starred != nil }
     enum CodingKeys: String, CodingKey {
         case id, title, album, artist, albumId, artistId, track, year, genre
-        case coverArt, duration, bitRate, suffix, playCount, starred
+        case coverArt, duration, bitRate, suffix, playCount, starred, replayGain
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -72,6 +73,7 @@ struct Song: Codable, Identifiable, Hashable {
         suffix = c.flexString(forKey: .suffix)
         playCount = c.flexInt(forKey: .playCount)
         starred = c.flexString(forKey: .starred)
+        replayGain = try? c.decode(ReplayGain.self, forKey: .replayGain)
     }
     var durationSeconds: Double { Double(duration ?? 0) }
 }
@@ -217,6 +219,13 @@ struct Payload: Decodable {
     var genres: GenresBox?
     var songsByGenre: SongsBox?
     var playQueue: PlayQueueBox?
+    var similarSongs: SongsBox?
+    var similarSongs2: SongsBox?
+    var topSongs: SongsBox?
+    var artistInfo: ArtistInfo?
+    var artistInfo2: ArtistInfo?
+    var internetRadioStations: RadioBox?
+    var lyricsList: LyricsListBox?
 }
 
 
@@ -293,5 +302,111 @@ struct PlayQueueBox: Decodable { var current: String?; var position: Int?; var e
         current = c.flexString(forKey: .current)
         position = c.flexInt(forKey: .position)
         entry = c.flexArray(Song.self, forKey: .entry)
+    }
+}
+
+// MARK: - 0.4.0 additions
+
+extension KeyedDecodingContainer {
+    func flexDouble(forKey key: Key) -> Double? {
+        if let d = try? decode(Double.self, forKey: key) { return d }
+        if let i = try? decode(Int.self, forKey: key) { return Double(i) }
+        if let s = try? decode(String.self, forKey: key) { return Double(s) }
+        return nil
+    }
+}
+
+struct ReplayGain: Codable, Hashable {
+    var trackGain: Double?
+    var albumGain: Double?
+    var trackPeak: Double?
+    var albumPeak: Double?
+    enum CodingKeys: String, CodingKey { case trackGain, albumGain, trackPeak, albumPeak }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        trackGain = c.flexDouble(forKey: .trackGain)
+        albumGain = c.flexDouble(forKey: .albumGain)
+        trackPeak = c.flexDouble(forKey: .trackPeak)
+        albumPeak = c.flexDouble(forKey: .albumPeak)
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(trackGain, forKey: .trackGain)
+        try c.encodeIfPresent(albumGain, forKey: .albumGain)
+        try c.encodeIfPresent(trackPeak, forKey: .trackPeak)
+        try c.encodeIfPresent(albumPeak, forKey: .albumPeak)
+    }
+}
+
+struct ArtistInfo: Decodable {
+    var biography: String?
+    var similarArtist: [Artist]?
+    enum CodingKeys: String, CodingKey { case biography, similarArtist }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        biography = c.flexString(forKey: .biography)
+        similarArtist = c.flexArray(Artist.self, forKey: .similarArtist)
+    }
+}
+
+struct RadioStation: Decodable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var streamUrl: String
+    var homePageUrl: String?
+    enum CodingKeys: String, CodingKey { case id, name, streamUrl, homePageUrl }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = c.flexString(forKey: .id) ?? ""
+        name = c.flexString(forKey: .name) ?? "Station"
+        streamUrl = c.flexString(forKey: .streamUrl) ?? ""
+        homePageUrl = c.flexString(forKey: .homePageUrl)
+    }
+}
+
+struct RadioBox: Decodable { var internetRadioStation: [RadioStation]?
+    enum CodingKeys: String, CodingKey { case internetRadioStation }
+    init(from decoder: Decoder) throws {
+        internetRadioStation = try decoder.container(keyedBy: CodingKeys.self)
+            .flexArray(RadioStation.self, forKey: .internetRadioStation)
+    }
+}
+
+struct StructuredLyrics: Decodable {
+    var synced: Bool?
+    var line: [StructuredLine]?
+    enum CodingKeys: String, CodingKey { case synced, line }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        synced = try? c.decode(Bool.self, forKey: .synced)
+        line = c.flexArray(StructuredLine.self, forKey: .line)
+    }
+}
+struct StructuredLine: Decodable {
+    var start: Int?
+    var value: String?
+    enum CodingKeys: String, CodingKey { case start, value }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = c.flexInt(forKey: .start)
+        value = c.flexString(forKey: .value)
+    }
+}
+struct LyricsListBox: Decodable { var structuredLyrics: [StructuredLyrics]?
+    enum CodingKeys: String, CodingKey { case structuredLyrics }
+    init(from decoder: Decoder) throws {
+        structuredLyrics = try decoder.container(keyedBy: CodingKeys.self)
+            .flexArray(StructuredLyrics.self, forKey: .structuredLyrics)
+    }
+}
+
+extension Album {
+    init(id: String, name: String) {
+        self.id = id; self.name = name
+    }
+}
+extension Artist {
+    init(id: String, name: String) {
+        self.id = id; self.name = name
     }
 }
