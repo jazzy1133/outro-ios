@@ -294,9 +294,8 @@ struct MixesView: View {
 
 struct RadioView: View {
     @EnvironmentObject var app: AppState
-    @State private var stations: [RadioStation] = []
     var body: some View {
-        Loadable { stations = try await app.client?.radioStations() ?? [] } content: {
+        Loadable { try await app.client?.radioStations() ?? [] } content: { stations in
             if stations.isEmpty {
                 EmptyState(icon: "antenna.radiowaves.left.and.right", title: "No stations yet",
                            message: "Add internet radio stations in Navidrome and they will show up here.")
@@ -417,9 +416,8 @@ struct StatsView: View {
 
 struct LovedView: View {
     @EnvironmentObject var app: AppState
-    @State private var starred: StarredBox?
     var body: some View {
-        Loadable { starred = try await app.client?.starred() } content: {
+        Loadable { try await app.client?.starred() } content: { starred in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     if let albums = starred?.album, !albums.isEmpty {
