@@ -1,20 +1,28 @@
 # Outro for iOS
 
 Native SwiftUI Navidrome/Subsonic music client for iOS — companion to
-[Outro for Android](https://github.com/jazzy1133/outro).
+[Outro for Android](https://github.com/jazzy1133/outro). Midnight/brass
+design, lit hero buttons, calm motion, Plus Jakarta Sans (OFL, see
+`Outro/Resources/plus-jakarta-sans-OFL.txt`).
 
-Status: Phase 0 spike. `OutroSpike` is a small test app proving background
-audio, lock-screen Now Playing + remote commands, the AirPlay route picker,
-and download-while-playing in a sideloaded (LiveContainer) unsigned IPA
-built on GitHub Actions macOS runners.
+Status: **0.2 Phase 1 MVP.** Login (Keychain), Home rails, Library
+(playlists, favorites, artists, albums, songs, genres), search, full
+player with queue, shuffle/repeat, speed, star, scrobbling, queue
+restore, bitrate setting, system AirPlay route picker. No casting code,
+no Party Queue, downloads are Phase 2.
+
+Bundle ID `app.outro.ios` (the Phase 0 spike was `app.outro.spike`, so
+0.2 installs as a new app in LiveContainer; the spike can be deleted).
+The Xcode target keeps the spike name `OutroSpike` so the CI workflow
+builds unchanged.
 
 ## Build
 
-CI builds an unsigned `OutroSpike.ipa` on every push (see
-`.github/workflows/build.yml`) and uploads it as a workflow artifact.
-Import the IPA into LiveContainer, which signs it on-device, then run the
-four tests listed in the app.
+CI builds an unsigned IPA on every push (`.github/workflows/build.yml`,
+GitHub Actions macOS runner, XcodeGen project from `project.yml`) and
+uploads it as a workflow artifact. Import the IPA into LiveContainer,
+which signs it on-device.
 
 Locally on macOS: install [XcodeGen](https://github.com/yonaskolb/XcodeGen),
-run `xcodegen generate`, then build the `OutroSpike` scheme with signing
+run `xcodegen generate`, build the `OutroSpike` scheme with signing
 disabled.

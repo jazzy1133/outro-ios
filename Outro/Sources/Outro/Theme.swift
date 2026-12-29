@@ -1,0 +1,257 @@
+import SwiftUI
+import UIKit
+
+enum Palette {
+    static let brass = Color(red: 0.910, green: 0.690, blue: 0.294)      // E8B04B
+    static let brassDim = Color(red: 0.725, green: 0.514, blue: 0.184)   // B9832F
+    static let violet = Color(red: 0.616, green: 0.482, blue: 1.000)     // 9D7BFF
+    static let midnight = Color(red: 0.047, green: 0.039, blue: 0.071)   // 0C0A12
+    static let surface = Color(red: 0.078, green: 0.063, blue: 0.114)    // 14101D
+    static let card = Color(red: 0.110, green: 0.086, blue: 0.157)       // 1C1628
+    static let elevated = Color(red: 0.141, green: 0.110, blue: 0.200)   // 241C33
+    static let textPrimary = Color(red: 0.961, green: 0.941, blue: 0.902) // F5F0E6
+    static let textSecondary = Color(red: 0.655, green: 0.624, blue: 0.710) // A79FB5
+    static let onBrass = Color(red: 0.102, green: 0.071, blue: 0.024)    // 1A1206
+}
+
+extension Font {
+    static func outro(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        let name: String
+        switch weight {
+        case .medium: name = "PlusJakartaSans-Medium"
+        case .semibold: name = "PlusJakartaSans-SemiBold"
+        case .bold: name = "PlusJakartaSans-Bold"
+        case .heavy, .black: name = "PlusJakartaSans-ExtraBold"
+        default: name = "PlusJakartaSans-Regular"
+        }
+        return .custom(name, size: size)
+    }
+}
+
+func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+    UIImpactFeedbackGenerator(style: style).impactOccurred()
+}
+
+/// Lit hero button: gradient fill, top highlight, bottom edge, own-colour glow.
+struct LitButtonStyle: ButtonStyle {
+    var base: Color = Palette.brass
+    var corner: CGFloat = 999
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(LinearGradient(colors: [base.opacity(1.15), base, base.opacity(0.82)],
+                                             startPoint: .top, endPoint: .bottom))
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.38), .clear],
+                                             startPoint: .top, endPoint: .center))
+                        .padding(1)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.55),
+                                                               Color.black.opacity(0.28)],
+                                                     startPoint: .top, endPoint: .bottom),
+                                      lineWidth: 1)
+                }
+            )
+            .shadow(color: base.opacity(configuration.isPressed ? 0.25 : 0.45),
+                    radius: configuration.isPressed ? 6 : 14, y: 5)
+            .scaleEffect(configuration.isPressed ? 0.965 : 1)
+            .animation(.spring(response: 0.32, dampingFraction: 0.82), value: configuration.isPressed)
+    }
+}
+
+struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: configuration.isPressed)
+    }
+}
+
+/// Artwork with in-memory cache keyed by cover-art id + size (auth params in
+/// the URL rotate per session, so URL-keyed caching alone would miss).
+final class ArtworkCache {
+    static let shared = ArtworkCache()
+    private let cache = NSCache<NSString, UIImage>()
+    func image(id: String?, size: Int, client: SubsonicClient?) async -> UIImage? {
+        guard let id, !id.isEmpty, let client,
+              let url = client.coverArtURL(id: id, size: size) else { return nil }
+        let key = "\(id)-\(size)" as NSString
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              let img = UIImage(data: data) else { return nil }
+        cache.setObject(img, forKey: key)
+        return img
+    }
+}
+
+struct Artwork: View {
+    var coverArt: String?
+    var size: CGFloat
+    var corner: CGFloat = 12
+    @EnvironmentObject var app: AppState
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(LinearGradient(colors: [Palette.elevated, Palette.card],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.32))
+                    .foregroundStyle(Palette.brass.opacity(0.55))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+        .task(id: coverArt) {
+            image = await ArtworkCache.shared.image(
+                id: coverArt, size: size > 160 ? 768 : 384, client: app.client)
+        }
+    }
+}
+
+/// Animated EQ bars for the now-playing row.
+struct EQBars: View {
+    var playing: Bool
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State private var phase = false
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2.5) {
+            ForEach(0..<3, id: \.self) { i in
+                Capsule()
+                    .fill(Palette.brass)
+                    .frame(width: 3, height: barHeight(i))
+            }
+        }
+        .frame(width: 16, height: 16, alignment: .bottom)
+        .onAppear {
+            guard playing, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.42).repeatForever(autoreverses: true)) {
+                phase = true
+            }
+        }
+        .onChange(of: playing) { _, now in
+            if now, !reduceMotion {
+                withAnimation(.easeInOut(duration: 0.42).repeatForever(autoreverses: true)) { phase = true }
+            } else {
+                withAnimation(.default) { phase = false }
+            }
+        }
+    }
+    private func barHeight(_ i: Int) -> CGFloat {
+        if !playing { return [6, 10, 7][i] }
+        let lows: [CGFloat] = [5, 12, 7]
+        let highs: [CGFloat] = [14, 6, 15]
+        return phase ? highs[i] : lows[i]
+    }
+}
+
+/// Single-line text that scrolls when too long; static under Reduce Motion.
+struct MarqueeText: View {
+    var text: String
+    var font: Font
+    var color: Color = Palette.textPrimary
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State private var textWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    var body: some View {
+        GeometryReader { geo in
+            let overflow = textWidth - geo.size.width
+            Text(text)
+                .font(font).foregroundStyle(color)
+                .lineLimit(1).fixedSize()
+                .background(GeometryReader { t in
+                    Color.clear.onAppear { textWidth = t.size.width }
+                        .onChange(of: text) { _, _ in textWidth = t.size.width }
+                })
+                .offset(x: overflow > 0 ? offset : 0)
+                .frame(width: geo.size.width, alignment: .leading)
+                .clipped()
+                .onChange(of: text) { _, _ in start(overflow: overflow) }
+                .onAppear { start(overflow: overflow) }
+        }
+        .frame(height: 26)
+    }
+    private func start(overflow: CGFloat) {
+        offset = 0
+        guard overflow > 0, !reduceMotion else { return }
+        let duration = Double(overflow) / 28.0 + 1.2
+        withAnimation(.easeInOut(duration: duration).delay(1.2)
+            .repeatForever(autoreverses: true)) { offset = -overflow }
+    }
+}
+
+struct SkeletonRows: View {
+    var count = 8
+    @State private var dim = false
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<count, id: \.self) { _ in
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 10).fill(Palette.card)
+                        .frame(width: 52, height: 52)
+                    VStack(alignment: .leading, spacing: 7) {
+                        RoundedRectangle(cornerRadius: 4).fill(Palette.card)
+                            .frame(width: 170, height: 13)
+                        RoundedRectangle(cornerRadius: 4).fill(Palette.card.opacity(0.7))
+                            .frame(width: 110, height: 11)
+                    }
+                    Spacer()
+                }
+            }
+        }
+        .padding()
+        .opacity(dim ? 0.45 : 0.9)
+        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true } }
+    }
+}
+
+struct ErrorState: View {
+    var message: String
+    var retry: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 40)).foregroundStyle(Palette.brass)
+            Text(message).font(.outro(15)).foregroundStyle(Palette.textSecondary)
+                .multilineTextAlignment(.center)
+            Button("Try again") { haptic(); retry() }
+                .font(.outro(15, weight: .bold)).foregroundStyle(Palette.onBrass)
+                .padding(.horizontal, 22).padding(.vertical, 11)
+                .buttonStyle(LitButtonStyle())
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct EmptyState: View {
+    var icon: String
+    var title: String
+    var message: String
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 40)).foregroundStyle(Palette.brass.opacity(0.8))
+            Text(title).font(.outro(18, weight: .bold)).foregroundStyle(Palette.textPrimary)
+            Text(message).font(.outro(14)).foregroundStyle(Palette.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+func timeString(_ seconds: Double) -> String {
+    guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+    let s = Int(seconds)
+    if s >= 3600 { return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60) }
+    return String(format: "%d:%02d", s / 60, s % 60)
+}

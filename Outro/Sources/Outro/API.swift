@@ -1,0 +1,199 @@
+import Foundation
+import CryptoKit
+import Security
+
+struct Credentials: Codable, Equatable {
+    var server: String
+    var username: String
+    var password: String
+    var baseURL: URL? {
+        var s = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !s.hasPrefix("http://") && !s.hasPrefix("https://") { s = "https://" + s }
+        while s.hasSuffix("/") { s.removeLast() }
+        return URL(string: s)
+    }
+}
+
+enum OutroError: LocalizedError {
+    case badServer, auth(String), server(String), network(String), decoding
+    var errorDescription: String? {
+        switch self {
+        case .badServer: return "That server address doesn't look right."
+        case .auth(let m): return m.isEmpty ? "Wrong username or password." : m
+        case .server(let m): return m
+        case .network(let m): return "Couldn't reach the server. \(m)"
+        case .decoding: return "The server sent something Outro couldn't read."
+        }
+    }
+}
+
+final class Keychain {
+    static func save(_ creds: Credentials) {
+        guard let data = try? JSONEncoder().encode(creds) else { return }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: "outro-credentials"]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+    static func load() -> Credentials? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: "outro-credentials",
+                                    kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return try? JSONDecoder().decode(Credentials.self, from: data)
+    }
+    static func clear() {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrAccount as String: "outro-credentials"]
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
+final class SubsonicClient {
+    let credentials: Credentials
+    private let salt: String
+    private let token: String
+    private let session: URLSession
+
+    init(credentials: Credentials) {
+        self.credentials = credentials
+        self.salt = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12)).lowercased()
+        let digest = Insecure.MD5.hash(data: Data((credentials.password + salt).utf8))
+        self.token = digest.map { String(format: "%02x", $0) }.joined()
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 60
+        cfg.waitsForConnectivity = true
+        self.session = URLSession(configuration: cfg)
+    }
+
+    private func url(_ endpoint: String, _ params: [(String, String)] = []) -> URL? {
+        guard let base = credentials.baseURL else { return nil }
+        var comps = URLComponents(url: base.appendingPathComponent("rest/\(endpoint)"),
+                                  resolvingAgainstBaseURL: false)
+        var items = [URLQueryItem(name: "u", value: credentials.username),
+                     URLQueryItem(name: "t", value: token),
+                     URLQueryItem(name: "s", value: salt),
+                     URLQueryItem(name: "v", value: "1.16.1"),
+                     URLQueryItem(name: "c", value: "Outro"),
+                     URLQueryItem(name: "f", value: "json")]
+        items += params.map { URLQueryItem(name: $0.0, value: $0.1) }
+        comps?.queryItems = items
+        return comps?.url
+    }
+
+    func call(_ endpoint: String, _ params: [(String, String)] = []) async throws -> Payload {
+        guard let url = url(endpoint, params) else { throw OutroError.badServer }
+        var lastError: Error = OutroError.network("")
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(nanoseconds: UInt64(attempt) * 800_000_000) }
+            do {
+                let (data, response) = try await session.data(from: url)
+                if let http = response as? HTTPURLResponse, http.statusCode >= 500 {
+                    throw OutroError.network("Server returned \(http.statusCode).")
+                }
+                let env: Envelope
+                do { env = try JSONDecoder().decode(Envelope.self, from: data) }
+                catch { throw OutroError.decoding }
+                let p = env.response
+                if p.status != "ok" {
+                    let code = p.error?.code ?? 0
+                    let msg = p.error?.message ?? ""
+                    if code == 40 || code == 41 { throw OutroError.auth(msg) }
+                    throw OutroError.server(msg.isEmpty ? "Server error \(code)." : msg)
+                }
+                return p
+            } catch let e as OutroError {
+                if case .auth = e { throw e }
+                if case .server = e { throw e }
+                lastError = e
+            } catch {
+                lastError = OutroError.network(error.localizedDescription)
+            }
+        }
+        throw lastError
+    }
+
+    func ping() async throws { _ = try await call("ping.view") }
+
+    func albumList(type: String, size: Int = 30, offset: Int = 0) async throws -> [Album] {
+        let p = try await call("getAlbumList2.view",
+                               [("type", type), ("size", "\(size)"), ("offset", "\(offset)")])
+        return p.albumList2?.album ?? p.albumList?.album ?? []
+    }
+    func artists() async throws -> [Artist] {
+        let p = try await call("getArtists.view")
+        return (p.artists?.index ?? []).flatMap { $0.artist ?? [] }
+    }
+    func artist(id: String) async throws -> Artist {
+        let p = try await call("getArtist.view", [("id", id)])
+        guard let a = p.artist else { throw OutroError.server("Artist not found.") }
+        return a
+    }
+    func album(id: String) async throws -> Album {
+        let p = try await call("getAlbum.view", [("id", id)])
+        guard let a = p.album else { throw OutroError.server("Album not found.") }
+        return a
+    }
+    func playlists() async throws -> [Playlist] {
+        let p = try await call("getPlaylists.view")
+        return p.playlists?.playlist ?? []
+    }
+    func playlist(id: String) async throws -> Playlist {
+        let p = try await call("getPlaylist.view", [("id", id)])
+        guard let pl = p.playlist else { throw OutroError.server("Playlist not found.") }
+        return pl
+    }
+    func starred() async throws -> StarredBox {
+        let p = try await call("getStarred2.view")
+        return p.starred2 ?? p.starred ?? StarredBox(artist: [], album: [], song: [])
+    }
+    func search(_ query: String) async throws -> SearchBox {
+        let p = try await call("search3.view",
+                               [("query", query), ("artistCount", "10"),
+                                ("albumCount", "12"), ("songCount", "40")])
+        return p.searchResult3 ?? SearchBox(artist: [], album: [], song: [])
+    }
+    func randomSongs(size: Int = 50) async throws -> [Song] {
+        let p = try await call("getRandomSongs.view", [("size", "\(size)")])
+        return p.randomSongs?.song ?? []
+    }
+    func genres() async throws -> [Genre] {
+        let p = try await call("getGenres.view")
+        return (p.genres?.genre ?? []).sorted { ($0.songCount ?? 0) > ($1.songCount ?? 0) }
+    }
+    func songsByGenre(_ genre: String) async throws -> [Song] {
+        let p = try await call("getSongsByGenre.view", [("genre", genre), ("count", "200")])
+        return p.songsByGenre?.song ?? []
+    }
+    func setStarred(id: String, starred: Bool) async throws {
+        _ = try await call(starred ? "star.view" : "unstar.view", [("id", id)])
+    }
+    func scrobble(id: String, submission: Bool) async {
+        let ms = Int(Date().timeIntervalSince1970 * 1000)
+        _ = try? await call("scrobble.view",
+                            [("id", id), ("time", "\(ms)"), ("submission", submission ? "true" : "false")])
+    }
+    func savePlayQueue(ids: [String], current: String?, positionMs: Int) async {
+        var params = ids.map { ("id", $0) }
+        if let current { params.append(("current", current)) }
+        params.append(("position", "\(positionMs)"))
+        _ = try? await call("savePlayQueue.view", params)
+    }
+
+    func streamURL(songId: String, maxBitrate: Int) -> URL? {
+        var params = [("id", songId)]
+        if maxBitrate > 0 { params.append(("maxBitRate", "\(maxBitrate)")) }
+        return url("stream.view", params)
+    }
+    func coverArtURL(id: String?, size: Int) -> URL? {
+        guard let id, !id.isEmpty else { return nil }
+        return url("getCoverArt.view", [("id", id), ("size", "\(size)")])
+    }
+}

@@ -4,33 +4,51 @@ options:
   deploymentTarget:
     iOS: "17.0"
 targets:
+  # Target/project keep the spike name so the existing CI workflow
+  # (scheme OutroSpike) builds unchanged; the app itself is Outro.
   OutroSpike:
     type: application
     platform: iOS
     sources:
-      - path: OutroSpike/Sources
-      - path: OutroSpike/Resources/tone.wav
+      - path: Outro/Sources
+      - path: Outro/Resources/AppIcon.png
         buildPhase: resources
-      - path: OutroSpike/Resources/AppIcon.png
+      - path: Outro/Resources/plus_jakarta_sans_regular.ttf
+        buildPhase: resources
+      - path: Outro/Resources/plus_jakarta_sans_medium.ttf
+        buildPhase: resources
+      - path: Outro/Resources/plus_jakarta_sans_semibold.ttf
+        buildPhase: resources
+      - path: Outro/Resources/plus_jakarta_sans_bold.ttf
+        buildPhase: resources
+      - path: Outro/Resources/plus_jakarta_sans_extrabold.ttf
+        buildPhase: resources
+      - path: Outro/Resources/plus-jakarta-sans-OFL.txt
         buildPhase: resources
     info:
-      path: OutroSpike/Info.plist
+      path: Outro/Info.plist
       properties:
-        CFBundleDisplayName: Outro Spike
-        CFBundleShortVersionString: "0.1"
-        CFBundleVersion: "1"
+        CFBundleDisplayName: Outro
+        CFBundleShortVersionString: "0.2"
+        CFBundleVersion: "2"
         UIBackgroundModes:
           - audio
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        UIAppFonts:
+          - plus_jakarta_sans_regular.ttf
+          - plus_jakarta_sans_medium.ttf
+          - plus_jakarta_sans_semibold.ttf
+          - plus_jakarta_sans_bold.ttf
+          - plus_jakarta_sans_extrabold.ttf
         CFBundleIcons:
           CFBundlePrimaryIcon:
             CFBundleIconFiles:
               - AppIcon
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.outro.spike
+        PRODUCT_BUNDLE_IDENTIFIER: app.outro.ios
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.1"
-        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.2"
+        CURRENT_PROJECT_VERSION: "2"
