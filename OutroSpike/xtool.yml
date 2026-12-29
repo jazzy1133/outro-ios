@@ -1,0 +1,6 @@
+version: 1
+bundleID: app.outro.spike
+infoPath: Info.plist
+iconPath: Resources/AppIcon.png
+resources:
+  - Resources/tone.wav
