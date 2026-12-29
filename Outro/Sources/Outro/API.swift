@@ -260,3 +260,67 @@ final class SubsonicClient {
         return url("getCoverArt.view", [("id", id), ("size", "\(size)")])
     }
 }
+
+// MARK: - 0.4.0 endpoints
+extension SubsonicClient {
+    func downloadURL(songId: String) -> URL? { url("download.view", [("id", songId)]) }
+
+    func createPlaylist(name: String, songIds: [String] = []) async throws -> Playlist? {
+        var params = [("name", name)] + songIds.map { ("songId", $0) }
+        let p = try await call("createPlaylist.view", params)
+        return p.playlist
+    }
+    func addToPlaylist(playlistId: String, songIds: [String]) async throws {
+        var params = [("playlistId", playlistId)] + songIds.map { ("songIdToAdd", $0) }
+        _ = try await call("updatePlaylist.view", params)
+    }
+    func removeFromPlaylist(playlistId: String, indexes: [Int]) async throws {
+        var params = [("playlistId", playlistId)] + indexes.map { ("songIndexToRemove", "\($0)") }
+        _ = try await call("updatePlaylist.view", params)
+    }
+    func deletePlaylist(id: String) async throws {
+        _ = try await call("deletePlaylist.view", [("id", id)])
+    }
+    func renamePlaylist(id: String, name: String) async throws {
+        _ = try await call("updatePlaylist.view", [("playlistId", id), ("name", name)])
+    }
+    func similarSongs(id: String, count: Int = 50) async throws -> [Song] {
+        let p = try await call("getSimilarSongs2.view", [("id", id), ("count", "\(count)")])
+        return p.similarSongs2?.song ?? p.similarSongs?.song ?? []
+    }
+    func topSongs(artist: String, count: Int = 50) async throws -> [Song] {
+        let p = try await call("getTopSongs.view", [("artist", artist), ("count", "\(count)")])
+        return p.topSongs?.song ?? []
+    }
+    func artistInfo(id: String) async throws -> ArtistInfo? {
+        let p = try await call("getArtistInfo2.view", [("id", id), ("count", "12")])
+        return p.artistInfo2 ?? p.artistInfo
+    }
+    func radioStations() async throws -> [RadioStation] {
+        let p = try await call("getInternetRadioStations.view")
+        return p.internetRadioStations?.internetRadioStation ?? []
+    }
+    func setStarredAlbum(id: String, starred: Bool) async throws {
+        _ = try await call(starred ? "star.view" : "unstar.view", [("albumId", id)])
+    }
+    func setStarredArtist(id: String, starred: Bool) async throws {
+        _ = try await call(starred ? "star.view" : "unstar.view", [("artistId", id)])
+    }
+    /// OpenSubsonic structured lyrics; nil when server has none.
+    func lyricsBySongId(_ id: String) async -> LyricsResult? {
+        guard let p = try? await call("getLyricsBySongId.view", [("id", id)]),
+              let first = p.lyricsList?.structuredLyrics?.first,
+              let lines = first.line, !lines.isEmpty else { return nil }
+        if first.synced == true {
+            let mapped = lines.compactMap { l -> LyricLine? in
+                guard let start = l.start else { return nil }
+                return LyricLine(time: Double(start) / 1000.0, text: l.value ?? "")
+            }.sorted { $0.time < $1.time }
+            if !mapped.isEmpty {
+                return LyricsResult(lines: mapped, plain: nil, source: "Server")
+            }
+        }
+        let plain = lines.compactMap(\.value).joined(separator: "\n")
+        return plain.isEmpty ? nil : LyricsResult(lines: [], plain: plain, source: "Server")
+    }
+}
