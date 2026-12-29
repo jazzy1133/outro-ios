@@ -4,17 +4,21 @@ import AVKit
 struct RoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.tintColor = UIColor(red: 0.91, green: 0.69, blue: 0.29, alpha: 1)
-        view.activeTintColor = UIColor(red: 0.91, green: 0.69, blue: 0.29, alpha: 1)
+        view.tintColor = UIColor(Palette.brass)
+        view.activeTintColor = UIColor(Palette.brass)
         view.prioritizesVideoDevices = false
         return view
     }
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        uiView.tintColor = UIColor(Palette.brass)
+        uiView.activeTintColor = UIColor(Palette.brass)
+    }
 }
 
 struct MiniPlayer: View {
     var namespace: Namespace.ID
     var open: () -> Void
+    var openQueue: () -> Void = {}
     @EnvironmentObject var app: AppState
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
@@ -43,6 +47,7 @@ struct MiniPlayer: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PressScaleStyle())
+                .accessibilityLabel(app.player.isPlaying ? "Pause" : "Play")
                 Button {
                     haptic(); app.player.next()
                 } label: {
@@ -52,27 +57,45 @@ struct MiniPlayer: View {
                         .frame(width: 40, height: 44)
                 }
                 .buttonStyle(PressScaleStyle())
+                .accessibilityLabel("Next song")
+                Button {
+                    haptic(); openQueue()
+                } label: {
+                    Image(systemName: "list.bullet")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Palette.textSecondary)
+                        .frame(width: 36, height: 44)
+                }
+                .buttonStyle(PressScaleStyle())
+                .accessibilityLabel("Playing next")
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Palette.elevated.opacity(0.97))
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .strokeBorder(Palette.brass.opacity(0.22), lineWidth: 1)
-                    // progress hairline
-                    VStack {
-                        Spacer()
-                        GeometryReader { geo in
-                            Capsule().fill(Palette.brass)
-                                .frame(width: geo.size.width * progress, height: 2.5)
-                        }
-                        .frame(height: 2.5)
-                        .padding(.horizontal, 14)
-                        .padding(.bottom, 3)
-                    }
+            .glass(corner: 18)
+            .overlay(alignment: .bottom) {
+                GeometryReader { geo in
+                    Capsule().fill(Palette.brass)
+                        .frame(width: geo.size.width * progress, height: 2.5)
                 }
-            )
+                .frame(height: 2.5)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 3)
+            }
+            .contextMenu {
+                Button { openQueue() } label: {
+                    Label("Playing Next", systemImage: "list.bullet")
+                }
+                Button { app.player.toggle() } label: {
+                    Label(app.player.isPlaying ? "Pause" : "Play",
+                          systemImage: app.player.isPlaying ? "pause.fill" : "play.fill")
+                }
+                Button { app.player.next() } label: {
+                    Label("Next song", systemImage: "forward.fill")
+                }
+                Button { app.player.toggleStarCurrent() } label: {
+                    Label(song.isStarred ? "Remove from favorites" : "Add to favorites",
+                          systemImage: song.isStarred ? "heart.slash" : "heart")
+                }
+            }
             .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
             .onTapGesture { haptic(); open() }
             .gesture(DragGesture(minimumDistance: 24).onEnded { value in
@@ -102,9 +125,18 @@ struct PlayerView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Palette.surface, Palette.midnight],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            Color.black.ignoresSafeArea()
+            if let song = app.player.current {
+                Artwork(coverArt: song.coverArt, size: 520, corner: 0)
+                    .scaleEffect(1.6)
+                    .blur(radius: 70)
+                    .opacity(0.38)
+                    .ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.6), value: song.id)
+                LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.78)],
+                               startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+            }
             if let song = app.player.current {
                 ScrollView {
                     VStack(spacing: 20) {
@@ -133,6 +165,7 @@ struct PlayerView: View {
 
                         transport
                         actions(song: song)
+                        nextPreview
                         if showLyrics {
                             LyricsView(song: song)
                                 .frame(height: 430)
@@ -157,7 +190,7 @@ struct PlayerView: View {
             QueueView()
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
-                .presentationBackground(Palette.surface)
+                .presentationBackground(.ultraThinMaterial)
         }
         .alert("Playback problem", isPresented: Binding(
             get: { app.player.errorMessage != nil },
@@ -166,6 +199,36 @@ struct PlayerView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.player.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder private var nextPreview: some View {
+        if let next = app.player.nextSong {
+            Button {
+                haptic(); showQueue = true
+            } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("PLAYING NEXT")
+                            .font(.outro(10, weight: .heavy)).tracking(1.6)
+                            .foregroundStyle(Palette.brass)
+                        Text(next.title).font(.outro(15, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary).lineLimit(1)
+                        Text(next.artist ?? "").font(.outro(12))
+                            .foregroundStyle(Palette.textSecondary).lineLimit(1)
+                    }
+                    Spacer()
+                    Artwork(coverArt: next.coverArt, size: 44, corner: 9)
+                    Image(systemName: "list.bullet")
+                        .foregroundStyle(Palette.textSecondary)
+                }
+                .padding(14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .glass(corner: 18)
+            .padding(.horizontal, 18)
+            .accessibilityLabel("Playing next: \(next.title). Open queue.")
         }
     }
 
@@ -428,63 +491,157 @@ struct PlayerView: View {
     }
 }
 
+/// Playing Next: Now Playing pinned on top, upcoming below with
+/// finger drag reorder (Edit), swipe remove, clear, save as playlist.
 struct QueueView: View {
     @EnvironmentObject var app: AppState
-    @Environment(\.editMode) var editMode
+    @State private var showSave = false
+    @State private var saveName = ""
+    @State private var saveMessage: String?
+    @State private var confirmClear = false
+
     var body: some View {
         NavigationStack {
             List {
-                ForEach(Array(app.player.queue.enumerated()), id: \.offset) { i, song in
-                    Button {
-                        haptic(); app.player.jump(to: i)
-                    } label: {
-                        HStack(spacing: 12) {
-                            if i == app.player.index {
-                                EQBars(playing: app.player.isPlaying)
-                            } else {
-                                Text("\(i + 1)").font(.outro(13))
-                                    .foregroundStyle(Palette.textSecondary)
-                                    .frame(width: 16)
-                            }
-                            Artwork(coverArt: song.coverArt, size: 46, corner: 9)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(song.title)
-                                    .font(.outro(15, weight: i == app.player.index ? .bold : .semibold))
-                                    .foregroundStyle(i == app.player.index
-                                                     ? Palette.brass : Palette.textPrimary)
-                                    .lineLimit(1)
-                                Text(song.artist ?? "").font(.outro(12))
-                                    .foregroundStyle(Palette.textSecondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Text(timeString(song.durationSeconds))
-                                .font(.outro(12)).foregroundStyle(Palette.textSecondary)
-                                .monospacedDigit()
-                        }
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(i == app.player.index ? Palette.card : Palette.surface)
-                    .listRowSeparatorTint(Palette.card)
-                    .swipeActions(edge: .leading) {
-                        Button {
-                            app.player.playNext(song); haptic()
-                        } label: { Label("Play next", systemImage: "play.fill") }
-                        .tint(Palette.violet)
+                if let current = app.player.current {
+                    Section("Now Playing") {
+                        queueRow(song: current, position: nil, isCurrent: true)
+                            .listRowBackground(Color.white.opacity(0.06))
                     }
                 }
-                .onMove { app.player.moveInQueue(from: $0, to: $1) }
-                .onDelete { app.player.removeFromQueue(at: $0) }
+                Section {
+                    if app.player.upcoming.isEmpty {
+                        Text(app.player.repeatMode == .all
+                             ? "Queue repeats from the top."
+                             : "Nothing queued after this song.")
+                            .font(.outro(14)).foregroundStyle(Palette.textSecondary)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(Array(app.player.upcoming.enumerated()),
+                                id: \.offset) { i, song in
+                            Button {
+                                haptic()
+                                app.player.jump(to: app.player.index + 1 + i)
+                            } label: {
+                                queueRow(song: song, position: i + 1, isCurrent: false)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparatorTint(Color.white.opacity(0.08))
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) {
+                                    app.player.removeUpcoming(at: IndexSet(integer: i))
+                                    haptic()
+                                } label: { Label("Remove", systemImage: "minus.circle") }
+                            }
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                Button {
+                                    app.player.playNext(song); haptic(.medium)
+                                } label: { Label("Play next", systemImage: "play.fill") }
+                                .tint(Palette.elevated)
+                            }
+                        }
+                        .onMove { app.player.moveUpcoming(from: $0, to: $1) }
+                        .onDelete { app.player.removeUpcoming(at: $0) }
+                    }
+                } header: {
+                    HStack {
+                        Text("Playing Next")
+                        Spacer()
+                        if !app.player.upcoming.isEmpty {
+                            Text("\(app.player.upcoming.count) songs · \(timeString(app.player.upcomingDuration))")
+                                .font(.outro(12)).foregroundStyle(Palette.textSecondary)
+                                .textCase(nil)
+                        }
+                    }
+                }
+                if let saveMessage {
+                    Section {
+                        Text(saveMessage).font(.outro(13))
+                            .foregroundStyle(Palette.brass)
+                            .listRowBackground(Color.clear)
+                    }
+                }
             }
-            .listStyle(.plain)
+            .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(Palette.surface)
-            .navigationTitle("Up Next")
+            .background(Color.black.opacity(0.25))
+            .navigationTitle("Playing Next")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button {
+                            saveName = "Queue \(Date().formatted(date: .abbreviated, time: .omitted))"
+                            showSave = true
+                        } label: {
+                            Label("Save queue as playlist…", systemImage: "music.note.list")
+                        }
+                        .disabled(app.player.queue.isEmpty)
+                        Button(role: .destructive) { confirmClear = true } label: {
+                            Label("Clear Playing Next", systemImage: "trash")
+                        }
+                        .disabled(app.player.upcoming.isEmpty)
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Queue options")
+                }
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
+            .alert("Save queue as playlist", isPresented: $showSave) {
+                TextField("Playlist name", text: $saveName)
+                Button("Save") {
+                    Task {
+                        let name = saveName.trimmingCharacters(in: .whitespaces)
+                        guard !name.isEmpty else { return }
+                        do {
+                            _ = try await app.client?.createPlaylist(
+                                name: name, songIds: app.player.queue.map(\.id))
+                            saveMessage = "Saved “\(name)” to your playlists."
+                            haptic(.medium)
+                        } catch {
+                            saveMessage = "Couldn't save: \(error.localizedDescription)"
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Clear Playing Next?", isPresented: $confirmClear,
+                                titleVisibility: .visible) {
+                Button("Clear", role: .destructive) {
+                    app.player.clearUpcoming(); haptic()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The current song keeps playing.")
+            }
         }
+    }
+
+    private func queueRow(song: Song, position: Int?, isCurrent: Bool) -> some View {
+        HStack(spacing: 12) {
+            if isCurrent {
+                EQBars(playing: app.player.isPlaying)
+                    .frame(width: 16)
+            } else if let position {
+                Text("\(position)").font(.outro(13))
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(width: 16)
+            }
+            Artwork(coverArt: song.coverArt, size: 46, corner: 9)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(song.title)
+                    .font(.outro(15, weight: isCurrent ? .bold : .semibold))
+                    .foregroundStyle(isCurrent ? Palette.brass : Palette.textPrimary)
+                    .lineLimit(1)
+                Text(song.artist ?? "").font(.outro(12))
+                    .foregroundStyle(Palette.textSecondary).lineLimit(1)
+            }
+            Spacer()
+            Text(timeString(song.durationSeconds))
+                .font(.outro(12)).foregroundStyle(Palette.textSecondary)
+                .monospacedDigit()
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 }
