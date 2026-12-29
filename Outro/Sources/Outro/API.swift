@@ -8,9 +8,39 @@ struct Credentials: Codable, Equatable {
     var password: String
     var baseURL: URL? {
         var s = server.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !s.hasPrefix("http://") && !s.hasPrefix("https://") { s = "https://" + s }
         while s.hasSuffix("/") { s.removeLast() }
+        let lower = s.lowercased()
+        if !lower.hasPrefix("http://") && !lower.hasPrefix("https://") {
+            // Self-hosted servers on the LAN (private IP, .local/.lan name,
+            // single-label hostname) almost always serve plain http; forcing
+            // https there produces a TLS failure. Public hosts get https.
+            s = (Credentials.isLocalHost(s) ? "http://" : "https://") + s
+        }
         return URL(string: s)
+    }
+
+    static func isLocalHost(_ address: String) -> Bool {
+        var host = address
+        if let slash = host.firstIndex(of: "/") { host = String(host[..<slash]) }
+        if host.hasPrefix("[") { // IPv6 literal
+            return host.lowercased().hasPrefix("[fe80") || host == "[::1]"
+        }
+        if let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
+        host = host.lowercased()
+        if host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".lan")
+            || host.hasSuffix(".home") || host.hasSuffix(".internal") { return true }
+        let parts = host.split(separator: ".")
+        if parts.count == 1 { return true } // single-label LAN hostname
+        if parts.count == 4, let a = Int(parts[0]), let b = Int(parts[1]),
+           parts.allSatisfy({ Int($0) != nil }) {
+            if a == 10 || a == 127 { return true }
+            if a == 172 && (16...31).contains(b) { return true }
+            if a == 192 && b == 168 { return true }
+            if a == 100 && (64...127).contains(b) { return true } // Tailscale CGNAT
+            if a == 169 && b == 254 { return true }
+            return false
+        }
+        return false
     }
 }
 
@@ -113,11 +143,44 @@ final class SubsonicClient {
                 if case .auth = e { throw e }
                 if case .server = e { throw e }
                 lastError = e
+            } catch let urlError as URLError {
+                lastError = OutroError.network(Self.describe(urlError, base: credentials.baseURL))
+                // Deterministic failures won't heal on retry.
+                if [.secureConnectionFailed, .serverCertificateUntrusted,
+                    .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+                    .serverCertificateHasUnknownRoot, .appTransportSecurityRequiresSecureConnection,
+                    .cannotFindHost, .dnsLookupFailed].contains(urlError.code) {
+                    throw lastError
+                }
             } catch {
                 lastError = OutroError.network(error.localizedDescription)
             }
         }
         throw lastError
+    }
+
+    static func describe(_ e: URLError, base: URL?) -> String {
+        let isHTTPS = base?.scheme == "https"
+        switch e.code {
+        case .secureConnectionFailed, .serverCertificateUntrusted,
+             .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+             .serverCertificateHasUnknownRoot:
+            return isHTTPS
+                ? "Secure (TLS) connection failed. If this server is on your home network without HTTPS, use http:// in the address instead."
+                : "Secure (TLS) connection failed."
+        case .appTransportSecurityRequiresSecureConnection:
+            return "iOS blocked the plain-http connection. Update Outro, or use an https:// address."
+        case .cannotFindHost, .dnsLookupFailed:
+            return "That host name couldn't be found. Check the server address."
+        case .cannotConnectToHost:
+            return "The server refused the connection. Check the address and port, and that Navidrome is running."
+        case .timedOut:
+            return "The server took too long to answer. Check you're on the same network, or use your remote address."
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return "No network connection."
+        default:
+            return e.localizedDescription
+        }
     }
 
     func ping() async throws { _ = try await call("ping.view") }
