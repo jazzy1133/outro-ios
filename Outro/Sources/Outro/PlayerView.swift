@@ -291,7 +291,7 @@ struct PlayerView: View {
         }
     }
 
-    private func actions(song: Song) -> some View {
+    @ViewBuilder private func actions(song: Song) -> some View {
         HStack(spacing: 26) {
             Button {
                 haptic(.medium); app.player.toggleStarCurrent()
