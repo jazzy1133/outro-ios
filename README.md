@@ -5,11 +5,18 @@ Native SwiftUI Navidrome/Subsonic music client for iOS — companion to
 design, lit hero buttons, calm motion, Plus Jakarta Sans (OFL, see
 `Outro/Resources/plus-jakarta-sans-OFL.txt`).
 
-Status: **0.2 Phase 1 MVP.** Login (Keychain), Home rails, Library
-(playlists, favorites, artists, albums, songs, genres), search, full
-player with queue, shuffle/repeat, speed, star, scrobbling, queue
-restore, bitrate setting, system AirPlay route picker. No casting code,
-no Party Queue, downloads are Phase 2.
+Status: **0.4.0 full build.** Login (Keychain), Home (Top Pick, Continue
+Listening, Pinned, rails, Heavy Rotation), Library (playlists with
+create/add/remove/rename/delete, favorites, loved albums/artists, artists
+with top songs + related, albums/songs with sorts + grid density, genres,
+downloaded, smart mixes, internet radio, stats), search, full player
+(queue, shuffle/repeat, speed, star, synced lyrics via server/LRCLIB with
+manual search + timing offset, sleep timer, ReplayGain, fade transition,
+EQ presets, song radio, download), offline downloads with
+auto-download-on-play + storage cap, artwork disk cache, settings
+export/import, scrobbling, queue restore, system AirPlay route picker.
+No casting code, no Party Queue. LiveContainer limits: no
+widgets/CarPlay/extensions; downloads run in foreground/while playing.
 
 Bundle ID `app.outro.ios` (the Phase 0 spike was `app.outro.spike`, so
 0.2 installs as a new app in LiveContainer; the spike can be deleted).
