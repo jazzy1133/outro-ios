@@ -74,15 +74,38 @@ struct PressScaleStyle: ButtonStyle {
 /// the URL rotate per session, so URL-keyed caching alone would miss).
 final class ArtworkCache {
     static let shared = ArtworkCache()
+    static var diskDir: URL {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let d = caches.appendingPathComponent("Artwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    static func diskBytes() -> Int64 {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: diskDir, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return files.reduce(0) {
+            $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+    }
+    static func clearDisk() {
+        try? FileManager.default.removeItem(at: diskDir)
+    }
     private let cache = NSCache<NSString, UIImage>()
     func image(id: String?, size: Int, client: SubsonicClient?) async -> UIImage? {
         guard let id, !id.isEmpty, let client,
               let url = client.coverArtURL(id: id, size: size) else { return nil }
         let key = "\(id)-\(size)" as NSString
         if let hit = cache.object(forKey: key) { return hit }
+        // Disk cache so artwork shows offline / after relaunch.
+        let file = Self.diskDir.appendingPathComponent("\(id)-\(size).jpg")
+        if let data = try? Data(contentsOf: file), let img = UIImage(data: data) {
+            cache.setObject(img, forKey: key)
+            return img
+        }
         guard let (data, _) = try? await URLSession.shared.data(from: url),
               let img = UIImage(data: data) else { return nil }
         cache.setObject(img, forKey: key)
+        try? data.write(to: file, options: .atomic)
         return img
     }
 }
