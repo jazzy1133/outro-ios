@@ -5,7 +5,7 @@ Native SwiftUI Navidrome/Subsonic music client for iOS — companion to
 brass accent by default with a user accent picker), lit hero buttons, calm motion, Plus Jakarta Sans (OFL, see
 `Outro/Resources/plus-jakarta-sans-OFL.txt`).
 
-Status: **0.5.0.** Classic black + accent picker (brass default,
+Status: **0.5.1.** Player layout constrained to screen width, accent preview contrast fixed (WCAG on-accent + real lit pill), mini-player scroll clearance on all tabs, diagnostics deduped (routine queue/scrobble calls suppressed), player artist name opens more songs by the first artist and album name opens the album. 0.5.0: Classic black + accent picker (brass default,
 curated + custom colours, live preview), glass transparency
 (mini-player, tab bar, sheets, artwork-tinted player), Playing Next
 queue (reorder, swipe remove, clear, save as playlist, next preview),
