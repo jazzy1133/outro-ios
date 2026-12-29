@@ -74,7 +74,7 @@ struct DownloadsView: View {
                     }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 130, for: .scrollContent)
+                .contentMargins(.bottom, 28, for: .scrollContent)
             }
         }
         .background(Palette.midnight)
@@ -264,7 +264,7 @@ struct MixesView: View {
                 if let error {
                     Text(error).font(.outro(13)).foregroundStyle(.red.opacity(0.9))
                 }
-                Color.clear.frame(height: 130)
+                Color.clear.frame(height: 28)
             }
             .padding(18)
         }
@@ -323,7 +323,7 @@ struct RadioView: View {
                     .listRowSeparatorTint(Palette.card)
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 130, for: .scrollContent)
+                .contentMargins(.bottom, 28, for: .scrollContent)
             }
         }
         .navigationTitle("Radio")
@@ -395,7 +395,7 @@ struct StatsView: View {
                     }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 130, for: .scrollContent)
+                .contentMargins(.bottom, 28, for: .scrollContent)
             }
         }
         .background(Palette.midnight)
@@ -461,7 +461,7 @@ struct LovedView: View {
                         EmptyState(icon: "heart", title: "Nothing loved yet",
                                    message: "Heart an album or artist and it lands here.")
                     }
-                    Color.clear.frame(height: 130)
+                    Color.clear.frame(height: 28)
                 }
                 .padding(18)
             }
