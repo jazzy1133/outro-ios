@@ -76,6 +76,18 @@ struct Song: Codable, Identifiable, Hashable {
         replayGain = try? c.decode(ReplayGain.self, forKey: .replayGain)
     }
     var durationSeconds: Double { Double(duration ?? 0) }
+    /// First credited artist only: "A & B" / "A feat. B" -> "A".
+    var firstArtistName: String? {
+        guard let artist, !artist.isEmpty else { return nil }
+        var name = artist
+        for sep in [" feat. ", " featuring ", " ft. ", " & ", " x ", " / ", "; "] {
+            if let r = name.range(of: sep, options: .caseInsensitive) {
+                name = String(name[..<r.lowerBound]); break
+            }
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? artist : trimmed
+    }
 }
 
 struct Album: Codable, Identifiable, Hashable {
