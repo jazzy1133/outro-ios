@@ -1,17 +1,97 @@
 import SwiftUI
 import UIKit
 
+// Classic black (approved mock): true black, neutral grays, white text.
+// The single accent defaults to brass and is user-pickable in
+// Settings > Appearance; Palette.brass reads the stored choice so every
+// lit button / progress / active tab / waveform follows it live.
+struct AccentChoice: Identifiable {
+    var id: String; var name: String; var hex: String
+    var color: Color { Color(hex: hex) }
+}
+enum Accents {
+    static let all: [AccentChoice] = [
+        .init(id: "brass", name: "Brass", hex: "E8B04B"),
+        .init(id: "silver", name: "Silver", hex: "E5E5E7"),
+        .init(id: "amber", name: "Amber", hex: "F59E0B"),
+        .init(id: "crimson", name: "Crimson", hex: "E11D48"),
+        .init(id: "rose", name: "Rose", hex: "FB7185"),
+        .init(id: "emerald", name: "Emerald", hex: "10B981"),
+        .init(id: "teal", name: "Teal", hex: "14B8A6"),
+        .init(id: "sapphire", name: "Sapphire", hex: "3B82F6"),
+    ]
+    static var currentHex: String {
+        let d = UserDefaults.standard
+        if d.string(forKey: "accentId") == "custom",
+           let hex = d.string(forKey: "accentCustomHex"), !hex.isEmpty { return hex }
+        let id = d.string(forKey: "accentId") ?? "brass"
+        return all.first { $0.id == id }?.hex ?? "E8B04B"
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        var v: UInt64 = 0
+        Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")))
+            .scanHexInt64(&v)
+        self.init(red: Double((v >> 16) & 0xFF) / 255,
+                  green: Double((v >> 8) & 0xFF) / 255,
+                  blue: Double(v & 0xFF) / 255)
+    }
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return String(format: "%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
+    }
+    /// Black or white, whichever reads on this colour.
+    var onColor: Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return luminance > 0.45 ? Color(red: 0.08, green: 0.06, blue: 0.02) : .white
+    }
+}
+
 enum Palette {
-    static let brass = Color(red: 0.910, green: 0.690, blue: 0.294)      // E8B04B
-    static let brassDim = Color(red: 0.725, green: 0.514, blue: 0.184)   // B9832F
-    static let violet = Color(red: 0.616, green: 0.482, blue: 1.000)     // 9D7BFF
-    static let midnight = Color(red: 0.047, green: 0.039, blue: 0.071)   // 0C0A12
-    static let surface = Color(red: 0.078, green: 0.063, blue: 0.114)    // 14101D
-    static let card = Color(red: 0.110, green: 0.086, blue: 0.157)       // 1C1628
-    static let elevated = Color(red: 0.141, green: 0.110, blue: 0.200)   // 241C33
-    static let textPrimary = Color(red: 0.961, green: 0.941, blue: 0.902) // F5F0E6
-    static let textSecondary = Color(red: 0.655, green: 0.624, blue: 0.710) // A79FB5
-    static let onBrass = Color(red: 0.102, green: 0.071, blue: 0.024)    // 1A1206
+    /// User accent (brass by default).
+    static var brass: Color { Color(hex: Accents.currentHex) }
+    static var brassDim: Color { brass.opacity(0.72) }
+    static var onBrass: Color { brass.onColor }
+    static let midnight = Color.black                       // 000000
+    static let surface = Color(red: 0.086, green: 0.086, blue: 0.086)  // 161616
+    static let card = Color(red: 0.110, green: 0.110, blue: 0.118)     // 1C1C1E
+    static let elevated = Color(red: 0.173, green: 0.173, blue: 0.180) // 2C2C2E
+    static let textPrimary = Color.white
+    static let textSecondary = Color(red: 0.596, green: 0.596, blue: 0.624) // 98989F
+}
+
+/// Glass material background: blur + translucent black + hairline edge.
+/// Falls back to a solid surface under Reduce Transparency or when the
+/// user turns glass off in Appearance.
+struct GlassBackground: ViewModifier {
+    var corner: CGFloat = 18
+    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
+    @ObservedObject var settings = AppSettings.shared
+    func body(content: Content) -> some View {
+        content.background(
+            ZStack {
+                if reduceTransparency || !settings.glassEnabled {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(Palette.card)
+                } else {
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .fill(Color.black.opacity(0.35))
+                }
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+            }
+        )
+    }
+}
+extension View {
+    func glass(corner: CGFloat = 18) -> some View { modifier(GlassBackground(corner: corner)) }
 }
 
 extension Font {
@@ -29,6 +109,7 @@ extension Font {
 }
 
 func haptic(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+    guard UserDefaults.standard.object(forKey: "hapticsEnabled") as? Bool ?? true else { return }
     UIImpactFeedbackGenerator(style: style).impactOccurred()
 }
 
