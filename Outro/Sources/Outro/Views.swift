@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
     var body: some View {
         ZStack {
             Palette.midnight.ignoresSafeArea()
@@ -17,12 +18,34 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
         .tint(Palette.brass)
+        .onAppear { configureTabBar() }
+        .onChange(of: settings.glassEnabled) { _, _ in configureTabBar() }
     }
+}
+
+/// Translucent glass tab bar over classic black (solid under Reduce
+/// Transparency / glass off).
+func configureTabBar() {
+    let appearance = UITabBarAppearance()
+    let glass = AppSettings.shared.glassEnabled
+        && !UIAccessibility.isReduceTransparencyEnabled
+    if glass {
+        appearance.configureWithDefaultBackground()
+        appearance.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+        appearance.backgroundColor = UIColor.black.withAlphaComponent(0.35)
+    } else {
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = UIColor(red: 0.043, green: 0.043, blue: 0.043, alpha: 1)
+    }
+    appearance.shadowColor = UIColor.white.withAlphaComponent(0.10)
+    UITabBar.appearance().standardAppearance = appearance
+    UITabBar.appearance().scrollEdgeAppearance = appearance
 }
 
 struct MainTabs: View {
     @EnvironmentObject var app: AppState
     @State private var showPlayer = false
+    @State private var showQueue = false
     @Namespace private var heroNS
 
     var body: some View {
@@ -38,7 +61,8 @@ struct MainTabs: View {
                     .tabItem { Label("Settings", systemImage: "gearshape.fill") }
             }
             if app.player.current != nil {
-                MiniPlayer(namespace: heroNS) { showPlayer = true }
+                MiniPlayer(namespace: heroNS, open: { showPlayer = true },
+                           openQueue: { showQueue = true })
                     .padding(.horizontal, 10)
                     .padding(.bottom, 54)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -50,7 +74,13 @@ struct MainTabs: View {
             PlayerView(namespace: heroNS)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-                .presentationBackground(Palette.midnight)
+                .presentationBackground(.ultraThinMaterial)
+        }
+        .sheet(isPresented: $showQueue) {
+            QueueView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(.ultraThinMaterial)
         }
     }
 }
@@ -70,7 +100,7 @@ struct LoginView: View {
             VStack(spacing: 22) {
                 Spacer(minLength: 60)
                 ZStack {
-                    Circle().fill(LinearGradient(colors: [Palette.brass, Palette.violet],
+                    Circle().fill(LinearGradient(colors: [Palette.brass, Palette.brassDim],
                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
                         .frame(width: 92, height: 92)
                         .shadow(color: Palette.brass.opacity(0.45), radius: 22, y: 8)
@@ -268,7 +298,7 @@ struct SongList: View {
                     Button {
                         app.player.playNext(song); haptic(.medium)
                     } label: { Label("Play next", systemImage: "play.fill") }
-                    .tint(Palette.violet)
+                    .tint(Palette.elevated)
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button {
@@ -305,7 +335,7 @@ struct PlayShuffleBar: View {
                     .font(.outro(16, weight: .bold)).foregroundStyle(.white)
                     .frame(maxWidth: .infinity).padding(.vertical, 13)
             }
-            .buttonStyle(LitButtonStyle(base: Palette.violet))
+            .buttonStyle(LitButtonStyle(base: Palette.elevated))
         }
         .disabled(songs.isEmpty)
         .opacity(songs.isEmpty ? 0.5 : 1)
@@ -323,11 +353,15 @@ struct HomeView: View {
     @State private var random: [Song] = []
     @State private var loading = true
     @State private var error: String?
+    @ObservedObject var homeSettings = AppSettings.shared
+    @ObservedObject var downloads = DownloadManager.shared
 
     var body: some View {
         NavigationStack {
             Group {
-                if loading && recent.isEmpty {
+                if homeSettings.offlineMode {
+                    offlineHome
+                } else if loading && recent.isEmpty {
                     SkeletonRows()
                 } else if let error, recent.isEmpty {
                     ErrorState(message: error) { Task { await load() } }
@@ -362,10 +396,43 @@ struct HomeView: View {
             .background(Palette.midnight)
             .navigationTitle("Home")
             .refreshable { await load() }
-            .task { if recent.isEmpty { await load() } }
+            .task { if recent.isEmpty && !homeSettings.offlineMode { await load() } }
             .navigationDestination(for: Album.self) { AlbumDetail(album: $0) }
             .navigationDestination(for: Artist.self) { ArtistDetail(artist: $0) }
             .navigationDestination(for: Playlist.self) { PlaylistDetail(playlist: $0) }
+        }
+    }
+
+    private var offlineHome: some View {
+        let songs = downloads.sortedRecords.map(\.song)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi.slash").foregroundStyle(Palette.brass)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Offline mode").font(.outro(17, weight: .bold))
+                            .foregroundStyle(Palette.textPrimary)
+                        Text("Playing from downloads only. Turn it off in Settings to stream.")
+                            .font(.outro(13)).foregroundStyle(Palette.textSecondary)
+                    }
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .glass(corner: 18)
+                if songs.isEmpty {
+                    EmptyState(icon: "arrow.down.circle", title: "No downloads yet",
+                               message: "Download songs while online and they will be here offline.")
+                } else {
+                    PlayShuffleBar(songs: songs)
+                    ForEach(Array(songs.enumerated()), id: \.element.id) { i, song in
+                        Button {
+                            haptic(); app.player.play(songs: songs, startAt: i)
+                        } label: { SongRow(song: song) }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Color.clear.frame(height: 130)
+            }
+            .padding(18)
         }
     }
 
@@ -490,7 +557,8 @@ struct HomeView: View {
 
 enum LibrarySection: String, CaseIterable, Identifiable {
     case playlists = "Playlists", favorites = "Favorites", loved = "Loved",
-         artists = "Artists", albums = "Albums", songs = "Songs",
+         artists = "Artists", albums = "Albums", recentlyAdded = "Recently Added",
+         songs = "Songs",
          genres = "Genres", downloads = "Downloaded", mixes = "Mixes",
          radio = "Radio", stats = "Stats"
     var id: String { rawValue }
@@ -500,6 +568,7 @@ enum LibrarySection: String, CaseIterable, Identifiable {
         case .favorites: return "heart.fill"
         case .artists: return "person.2.fill"
         case .albums: return "square.stack.fill"
+        case .recentlyAdded: return "clock.arrow.circlepath"
         case .songs: return "music.note"
         case .genres: return "guitars.fill"
         case .loved: return "heart.circle.fill"
@@ -510,10 +579,10 @@ enum LibrarySection: String, CaseIterable, Identifiable {
         }
     }
     var color: Color {
+        // Classic black: neutral chips, accent only for Favorites.
         switch self {
-        case .favorites: return Palette.brass
-        case .playlists, .artists: return Palette.violet
-        default: return Palette.brassDim
+        case .favorites, .loved: return Palette.brass
+        default: return Palette.elevated
         }
     }
 }
@@ -558,6 +627,7 @@ struct LibraryView: View {
                 case .favorites: FavoritesView()
                 case .artists: ArtistsView()
                 case .albums: AlbumsView()
+                case .recentlyAdded: RecentlyAddedView()
                 case .songs: SongsView()
                 case .genres: GenresView()
                 case .loved: LovedView()
@@ -593,6 +663,7 @@ struct Loadable<Value, Content: View>: View {
             else { SkeletonRows() }
         }
         .background(Palette.midnight)
+        .refreshable { nonce += 1 }
         .task(id: nonce) {
             error = nil
             do { value = try await load() }
@@ -604,9 +675,12 @@ struct Loadable<Value, Content: View>: View {
 
 struct PlaylistsView: View {
     @EnvironmentObject var app: AppState
+    @State private var filter = ""
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
-            return try await client.playlists() } content: { playlists in
+            return try await client.playlists() } content: { all in
+            let playlists = filter.isEmpty ? all
+                : all.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             if playlists.isEmpty {
                 EmptyState(icon: "music.note.list", title: "No playlists yet",
                            message: "Playlists from your server will show up here.")
@@ -632,6 +706,7 @@ struct PlaylistsView: View {
             }
         }
         .navigationTitle("Playlists")
+        .searchable(text: $filter, prompt: "Filter playlists")
     }
 }
 
@@ -648,6 +723,17 @@ struct FavoritesView: View {
                     PlayShuffleBar(songs: songs).padding(18)
                     SongList(songs: songs)
                 }
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            for song in songs {
+                                DownloadManager.shared.download(song, manual: true)
+                            }
+                            haptic(.medium)
+                        } label: { Image(systemName: "arrow.down.circle") }
+                        .accessibilityLabel("Download all favorites")
+                    }
+                }
             }
         }
         .navigationTitle("Favorites")
@@ -656,8 +742,11 @@ struct FavoritesView: View {
 
 struct ArtistsView: View {
     @EnvironmentObject var app: AppState
+    @State private var filter = ""
     var body: some View {
-        Loadable { try await app.client?.artists() ?? [] } content: { artists in
+        Loadable { try await app.client?.artists() ?? [] } content: { all in
+            let artists = filter.isEmpty ? all
+                : all.filter { $0.name.localizedCaseInsensitiveContains(filter) }
             List(artists) { artist in
                 NavigationLink(value: artist) {
                     HStack(spacing: 12) {
@@ -678,6 +767,7 @@ struct ArtistsView: View {
             .contentMargins(.bottom, 130, for: .scrollContent)
         }
         .navigationTitle("Artists")
+        .searchable(text: $filter, prompt: "Filter artists")
     }
 }
 
@@ -737,6 +827,36 @@ struct AlbumsView: View {
                 .accessibilityLabel("Sort and grid options")
             }
         }
+    }
+}
+
+struct RecentlyAddedView: View {
+    @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
+    var body: some View {
+        Loadable { try await app.client?.albumList(type: "newest", size: 100) ?? [] } content: { albums in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16),
+                                         count: settings.gridColumns), spacing: 20) {
+                    ForEach(albums) { album in
+                        NavigationLink(value: album) {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Artwork(coverArt: album.coverArt,
+                                        size: settings.gridColumns == 3 ? 108 : 164, corner: 16)
+                                Text(album.name).font(.outro(14, weight: .semibold))
+                                    .foregroundStyle(Palette.textPrimary).lineLimit(1)
+                                Text(album.artist ?? "").font(.outro(12))
+                                    .foregroundStyle(Palette.textSecondary).lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(PressScaleStyle())
+                    }
+                }
+                .padding(18)
+                Color.clear.frame(height: 130)
+            }
+        }
+        .navigationTitle("Recently Added")
     }
 }
 
@@ -844,6 +964,18 @@ struct AlbumDetail: View {
                             Label("Add to playlist…", systemImage: "music.note.list")
                         }
                         Button {
+                            Task {
+                                if let first = songs.first,
+                                   let similar = try? await app.client?.similarSongs(id: first.id),
+                                   !similar.isEmpty {
+                                    app.player.play(songs: songs + similar)
+                                }
+                            }
+                            haptic(.medium)
+                        } label: {
+                            Label("Start album radio", systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        Button {
                             let now = !(starred ?? (album.starred != nil))
                             starred = now
                             Task { try? await app.client?.setStarredAlbum(id: album.id, starred: now) }
@@ -906,7 +1038,7 @@ struct PlaylistDetail: View {
                             Button {
                                 app.player.playNext(song); haptic(.medium)
                             } label: { Label("Play next", systemImage: "play.fill") }
-                            .tint(Palette.violet)
+                            .tint(Palette.elevated)
                         }
                     }
                 }
@@ -1036,6 +1168,28 @@ struct ArtistDetail: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            Task {
+                                if let top = try? await app.client?.topSongs(artist: artist.name),
+                                   !top.isEmpty {
+                                    app.player.play(songs: top.shuffled())
+                                }
+                            }
+                            haptic(.medium)
+                        } label: {
+                            Label("Artist radio", systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        Button {
+                            for song in topSongs { DownloadManager.shared.download(song, manual: true) }
+                            haptic(.medium)
+                        } label: {
+                            Label("Download top songs", systemImage: "arrow.down.circle")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Artist options")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         let now = !(starred ?? (artist.starred != nil))
@@ -1175,160 +1329,5 @@ struct SearchView: View {
             self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
         searching = false
-    }
-}
-
-// MARK: - Settings
-
-struct SettingsView: View {
-    @EnvironmentObject var app: AppState
-    @ObservedObject var settings = AppSettings.shared
-    @ObservedObject var downloads = DownloadManager.shared
-    @ObservedObject var diagnostics = Diagnostics.shared
-    @State private var bitrate = 0
-    @State private var scrobbling = true
-    @State private var confirmLogout = false
-    @State private var exportURL: URL?
-    @State private var showImporter = false
-    @State private var importMessage: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Account") {
-                    LabeledContent("Server", value: app.credentials?.server ?? "—")
-                    LabeledContent("Username", value: app.credentials?.username ?? "—")
-                    Button("Sign out", role: .destructive) { confirmLogout = true }
-                }
-                Section("Downloads") {
-                    Toggle("Auto-download played songs", isOn: $settings.autoDownload)
-                    Toggle("Auto-download on Wi-Fi only", isOn: $settings.autoDownloadWiFiOnly)
-                        .disabled(!settings.autoDownload)
-                    Picker("Storage cap", selection: $settings.downloadCapGB) {
-                        Text("1 GB").tag(1.0)
-                        Text("2 GB").tag(2.0)
-                        Text("5 GB").tag(5.0)
-                        Text("10 GB").tag(10.0)
-                        Text("20 GB").tag(20.0)
-                        Text("Unlimited").tag(0.0)
-                    }
-                    LabeledContent("Downloaded",
-                                   value: "\(downloads.records.count) songs · \(byteString(downloads.totalBytes))")
-                    Text("Manual downloads are never removed by the cap. Oldest auto-downloads go first.")
-                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
-                }
-                Section("Streaming") {
-                    Picker("Max bitrate", selection: $bitrate) {
-                        Text("Original quality").tag(0)
-                        Text("320 kbps").tag(320)
-                        Text("256 kbps").tag(256)
-                        Text("192 kbps").tag(192)
-                        Text("128 kbps").tag(128)
-                        Text("96 kbps").tag(96)
-                    }
-                    .onChange(of: bitrate) { _, v in app.player.maxBitrate = v }
-                }
-                Section("Playback") {
-                    Toggle("Scrobble plays to server", isOn: $scrobbling)
-                        .onChange(of: scrobbling) { _, v in app.player.scrobbling = v }
-                    Picker("ReplayGain", selection: $settings.replayGainMode) {
-                        Text("Off").tag("off")
-                        Text("Track").tag("track")
-                        Text("Album").tag("album")
-                    }
-                    Picker("Fade transition", selection: $settings.crossfadeSeconds) {
-                        Text("Off").tag(0.0)
-                        Text("2 seconds").tag(2.0)
-                        Text("4 seconds").tag(4.0)
-                        Text("6 seconds").tag(6.0)
-                    }
-                    Picker("Equalizer preset", selection: $settings.eqPreset) {
-                        Text("Flat").tag("flat")
-                        Text("Bass boost").tag("bass")
-                        Text("Vocal").tag("vocal")
-                        Text("Treble").tag("treble")
-                        Text("Punjabi pop").tag("punjabi")
-                    }
-                    Text("EQ presets apply where the audio pipeline supports them; ReplayGain volume matching always applies.")
-                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
-                    LabeledContent("Speed", value: String(format: "%.2g×", app.player.speed))
-                }
-                Section("Appearance") {
-                    Picker("Album grid", selection: $settings.gridColumns) {
-                        Text("Large").tag(2)
-                        Text("Compact").tag(3)
-                    }
-                }
-                Section("Diagnostics") {
-                    if Diagnostics.shared.entries.isEmpty {
-                        Text("No API calls yet this session.")
-                            .font(.outro(12)).foregroundStyle(Palette.textSecondary)
-                    }
-                    ForEach(Array(Diagnostics.shared.entries.prefix(12).enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(Palette.textSecondary)
-                    }
-                }
-                Section("Storage") {
-                    LabeledContent("Artwork cache", value: byteString(ArtworkCache.diskBytes()))
-                    Button("Clear artwork cache") {
-                        ArtworkCache.clearDisk(); haptic()
-                    }
-                }
-                Section("Backup") {
-                    Button("Export settings") {
-                        if let data = settings.exportData() {
-                            let url = FileManager.default.temporaryDirectory
-                                .appendingPathComponent("outro-settings.json")
-                            try? data.write(to: url)
-                            exportURL = url
-                        }
-                    }
-                    if let exportURL {
-                        ShareLink(item: exportURL) {
-                            Label("Share outro-settings.json", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                    Button("Import settings…") { showImporter = true }
-                    if let importMessage {
-                        Text(importMessage).font(.outro(12))
-                            .foregroundStyle(Palette.textSecondary)
-                    }
-                }
-                Section("About") {
-                    LabeledContent("Version", value: "0.4.0")
-                    Text("Outro for iOS — companion to Outro for Android. No casting, no Party: system AirPlay does that job.")
-                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
-                }
-                Section { Color.clear.frame(height: 110).listRowBackground(Palette.midnight) }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Palette.midnight)
-            .navigationTitle("Settings")
-            .onAppear {
-                bitrate = app.player.maxBitrate
-                scrobbling = app.player.scrobbling
-            }
-            .confirmationDialog("Sign out of Outro?", isPresented: $confirmLogout,
-                                titleVisibility: .visible) {
-                Button("Sign out", role: .destructive) { app.logout() }
-                Button("Cancel", role: .cancel) {}
-            }
-            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
-                switch result {
-                case .success(let url):
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    if let data = try? Data(contentsOf: url), settings.importData(data) {
-                        importMessage = "Settings imported."
-                        haptic(.medium)
-                    } else {
-                        importMessage = "That file wasn't an Outro settings export."
-                    }
-                case .failure:
-                    importMessage = "Import cancelled."
-                }
-            }
-        }
     }
 }
