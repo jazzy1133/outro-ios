@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UniformTypeIdentifiers
 
 // MARK: - Root
 
@@ -161,6 +162,8 @@ struct SongRow: View {
     var song: Song
     var showArtwork = true
     @EnvironmentObject var app: AppState
+    @ObservedObject var downloads = DownloadManager.shared
+    @State private var showAddToPlaylist = false
     private var isCurrent: Bool { app.player.current?.id == song.id }
 
     var body: some View {
@@ -181,6 +184,13 @@ struct SongRow: View {
                 Image(systemName: "heart.fill").font(.system(size: 12))
                     .foregroundStyle(Palette.brass)
             }
+            if downloads.isDownloaded(song.id) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 13))
+                    .foregroundStyle(Palette.brass)
+                    .accessibilityLabel("Downloaded")
+            } else if downloads.isDownloading(song.id) {
+                ProgressView().tint(Palette.brass).scaleEffect(0.75)
+            }
             Text(timeString(song.durationSeconds))
                 .font(.outro(12)).foregroundStyle(Palette.textSecondary)
                 .monospacedDigit()
@@ -200,6 +210,42 @@ struct SongRow: View {
                 Label(song.isStarred ? "Remove from favorites" : "Add to favorites",
                       systemImage: song.isStarred ? "heart.slash" : "heart")
             }
+            Button { showAddToPlaylist = true } label: {
+                Label("Add to playlist…", systemImage: "music.note.list")
+            }
+            if downloads.isDownloaded(song.id) {
+                Button(role: .destructive) { downloads.delete(song.id) } label: {
+                    Label("Remove download", systemImage: "trash")
+                }
+            } else {
+                Button { downloads.download(song, manual: true); haptic() } label: {
+                    Label("Download", systemImage: "arrow.down.circle")
+                }
+            }
+            Button {
+                Task {
+                    if let similar = try? await app.client?.similarSongs(id: song.id),
+                       !similar.isEmpty {
+                        app.player.play(songs: [song] + similar)
+                    }
+                }
+                haptic(.medium)
+            } label: {
+                Label("Start song radio", systemImage: "antenna.radiowaves.left.and.right")
+            }
+            if let albumId = song.albumId {
+                NavigationLink {
+                    AlbumDetail(album: Album(id: albumId, name: song.album ?? "Album"))
+                } label: { Label("Go to album", systemImage: "square.stack") }
+            }
+            if let artistId = song.artistId {
+                NavigationLink {
+                    ArtistDetail(artist: Artist(id: artistId, name: song.artist ?? "Artist"))
+                } label: { Label("Go to artist", systemImage: "person") }
+            }
+        }
+        .sheet(isPresented: $showAddToPlaylist) {
+            AddToPlaylistSheet(songs: [song]).environmentObject(app)
         }
     }
 }
@@ -289,9 +335,11 @@ struct HomeView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 26) {
                             if let top = recent.first { topPick(top) }
+                            continueListening
+                            pinnedRail
                             rail("Recently Played", recent)
                             rail("Recently Added", newest)
-                            rail("Most Played", frequent)
+                            rail("Heavy Rotation", frequent)
                             rail("Discover", discover)
                             if !random.isEmpty {
                                 VStack(alignment: .leading, spacing: 8) {
@@ -393,6 +441,31 @@ struct HomeView: View {
         .frame(height: albums.isEmpty ? 0 : nil)
     }
 
+    @ObservedObject var stats = PlayStats.shared
+    @ObservedObject var settings = AppSettings.shared
+    @ViewBuilder private var continueListening: some View {
+        let entries = stats.recentlyPlayed.prefix(8)
+        if !entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                sectionTitle("Continue Listening")
+                ForEach(Array(entries.enumerated()), id: \.element.song.id) { i, e in
+                    Button {
+                        let songs = stats.recentlyPlayed.map(\.song)
+                        haptic(); app.player.play(songs: songs, startAt: i)
+                    } label: { SongRow(song: e.song) }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+    @ViewBuilder private var pinnedRail: some View {
+        let pinned = (recent + newest + frequent + discover)
+            .filter { settings.isPinned($0.id) }
+        if !pinned.isEmpty { rail("Pinned", Array(Dictionary(
+            pinned.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }).values)) }
+    }
+
     private func load() async {
         guard let client = app.client else { return }
         loading = true
@@ -416,8 +489,10 @@ struct HomeView: View {
 // MARK: - Library
 
 enum LibrarySection: String, CaseIterable, Identifiable {
-    case playlists = "Playlists", favorites = "Favorites", artists = "Artists",
-         albums = "Albums", songs = "Songs", genres = "Genres"
+    case playlists = "Playlists", favorites = "Favorites", loved = "Loved",
+         artists = "Artists", albums = "Albums", songs = "Songs",
+         genres = "Genres", downloads = "Downloaded", mixes = "Mixes",
+         radio = "Radio", stats = "Stats"
     var id: String { rawValue }
     var icon: String {
         switch self {
@@ -427,6 +502,11 @@ enum LibrarySection: String, CaseIterable, Identifiable {
         case .albums: return "square.stack.fill"
         case .songs: return "music.note"
         case .genres: return "guitars.fill"
+        case .loved: return "heart.circle.fill"
+        case .downloads: return "arrow.down.circle.fill"
+        case .mixes: return "sparkles"
+        case .radio: return "antenna.radiowaves.left.and.right"
+        case .stats: return "chart.bar.fill"
         }
     }
     var color: Color {
@@ -480,6 +560,11 @@ struct LibraryView: View {
                 case .albums: AlbumsView()
                 case .songs: SongsView()
                 case .genres: GenresView()
+                case .loved: LovedView()
+                case .downloads: DownloadsView()
+                case .mixes: MixesView()
+                case .radio: RadioView()
+                case .stats: StatsView()
                 }
             }
             .navigationDestination(for: Album.self) { AlbumDetail(album: $0) }
@@ -597,18 +682,30 @@ struct ArtistsView: View {
 
 struct AlbumsView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
     @State private var albums: [Album] = []
+    private var sorted: [Album] {
+        switch settings.albumSort {
+        case "artist": return albums.sorted { ($0.artist ?? "") < ($1.artist ?? "") }
+        case "year": return albums.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
+        case "recent": return albums
+        default: return albums.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
     var body: some View {
         Loadable {
-            albums = try await app.client?.albumList(type: "alphabeticalByName", size: 500) ?? []
+            albums = try await app.client?.albumList(
+                type: settings.albumSort == "recent" ? "newest" : "alphabeticalByName",
+                size: 500) ?? []
         } content: {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16),
-                                    GridItem(.flexible(), spacing: 16)], spacing: 20) {
-                    ForEach(albums) { album in
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16),
+                                         count: settings.gridColumns), spacing: 20) {
+                    ForEach(sorted) { album in
                         NavigationLink(value: album) {
                             VStack(alignment: .leading, spacing: 7) {
-                                Artwork(coverArt: album.coverArt, size: 164, corner: 16)
+                                Artwork(coverArt: album.coverArt,
+                                        size: settings.gridColumns == 3 ? 108 : 164, corner: 16)
                                 Text(album.name).font(.outro(14, weight: .semibold))
                                     .foregroundStyle(Palette.textPrimary).lineLimit(1)
                                 Text(album.artist ?? "").font(.outro(12))
@@ -623,20 +720,59 @@ struct AlbumsView: View {
             }
         }
         .navigationTitle("Albums")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Sort", selection: $settings.albumSort) {
+                        Text("Name").tag("name")
+                        Text("Artist").tag("artist")
+                        Text("Year").tag("year")
+                        Text("Recently added").tag("recent")
+                    }
+                    Picker("Grid", selection: $settings.gridColumns) {
+                        Text("Large").tag(2)
+                        Text("Compact").tag(3)
+                    }
+                } label: { Image(systemName: "arrow.up.arrow.down.circle") }
+                .accessibilityLabel("Sort and grid options")
+            }
+        }
     }
 }
 
 struct SongsView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
     @State private var songs: [Song] = []
+    private var sorted: [Song] {
+        switch settings.songSort {
+        case "artist": return songs.sorted { ($0.artist ?? "") < ($1.artist ?? "") }
+        case "album": return songs.sorted { ($0.album ?? "") < ($1.album ?? "") }
+        case "plays": return songs.sorted { ($0.playCount ?? 0) > ($1.playCount ?? 0) }
+        default: return songs.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        }
+    }
     var body: some View {
         Loadable { songs = try await app.client?.randomSongs(size: 200) ?? [] } content: {
             VStack(spacing: 0) {
-                PlayShuffleBar(songs: songs).padding(18)
-                SongList(songs: songs)
+                PlayShuffleBar(songs: sorted).padding(18)
+                SongList(songs: sorted)
             }
         }
         .navigationTitle("Songs")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Sort", selection: $settings.songSort) {
+                        Text("Title").tag("title")
+                        Text("Artist").tag("artist")
+                        Text("Album").tag("album")
+                        Text("Most played").tag("plays")
+                    }
+                } label: { Image(systemName: "arrow.up.arrow.down.circle") }
+                .accessibilityLabel("Sort options")
+            }
+        }
     }
 }
 
@@ -686,7 +822,10 @@ struct GenreDetail: View {
 struct AlbumDetail: View {
     var album: Album
     @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
     @State private var full: Album?
+    @State private var showAdd = false
+    @State private var starred: Bool?
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
             full = try await client.album(id: album.id) } content: {
@@ -698,6 +837,35 @@ struct AlbumDetail: View {
                 PlayShuffleBar(songs: songs).padding(.horizontal, 18).padding(.bottom, 10)
                 SongList(songs: songs, showArtwork: false)
             }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            for song in songs { DownloadManager.shared.download(song, manual: true) }
+                            haptic(.medium)
+                        } label: { Label("Download album", systemImage: "arrow.down.circle") }
+                        Button { showAdd = true } label: {
+                            Label("Add to playlist…", systemImage: "music.note.list")
+                        }
+                        Button {
+                            let now = !(starred ?? (album.starred != nil))
+                            starred = now
+                            Task { try? await app.client?.setStarredAlbum(id: album.id, starred: now) }
+                        } label: {
+                            Label((starred ?? (album.starred != nil)) ? "Remove from Loved" : "Love album",
+                                  systemImage: "heart")
+                        }
+                        Button { settings.togglePin(album.id); haptic() } label: {
+                            Label(settings.isPinned(album.id) ? "Unpin from Home" : "Pin to Home",
+                                  systemImage: "pin")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Album options")
+                }
+            }
+            .sheet(isPresented: $showAdd) {
+                AddToPlaylistSheet(songs: songs).environmentObject(app)
+            }
         }
         .navigationTitle(album.name)
         .navigationBarTitleDisplayMode(.inline)
@@ -707,16 +875,82 @@ struct AlbumDetail: View {
 struct PlaylistDetail: View {
     var playlist: Playlist
     @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) var dismiss
     @State private var full: Playlist?
+    @State private var songs: [Song] = []
+    @State private var showRename = false
+    @State private var renameText = ""
+    @State private var confirmDelete = false
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
-            full = try await client.playlist(id: playlist.id) } content: {
-            let songs = full?.entry ?? []
+            full = try await client.playlist(id: playlist.id)
+            songs = full?.entry ?? [] } content: {
             VStack(spacing: 0) {
                 header(cover: playlist.coverArt, title: playlist.name,
-                       subtitle: "Playlist", meta: "\(songs.isEmpty ? (playlist.songCount ?? 0) : songs.count) songs")
+                       subtitle: "Playlist", meta: "\(songs.count) songs")
                 PlayShuffleBar(songs: songs).padding(.horizontal, 18).padding(.bottom, 10)
-                SongList(songs: songs)
+                List {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { i, song in
+                        Button {
+                            haptic(); app.player.play(songs: songs, startAt: i)
+                        } label: { SongRow(song: song) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Palette.midnight)
+                        .listRowSeparatorTint(Palette.card)
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) {
+                                Task {
+                                    try? await app.client?.removeFromPlaylist(
+                                        playlistId: playlist.id, indexes: [i])
+                                    songs.remove(at: i)
+                                }
+                                haptic()
+                            } label: { Label("Remove", systemImage: "minus.circle") }
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            Button {
+                                app.player.playNext(song); haptic(.medium)
+                            } label: { Label("Play next", systemImage: "play.fill") }
+                            .tint(Palette.violet)
+                        }
+                    }
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+                .contentMargins(.bottom, 130, for: .scrollContent)
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            for song in songs { DownloadManager.shared.download(song, manual: true) }
+                            haptic(.medium)
+                        } label: { Label("Download playlist", systemImage: "arrow.down.circle") }
+                        Button { renameText = playlist.name; showRename = true } label: {
+                            Label("Rename…", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) { confirmDelete = true } label: {
+                            Label("Delete playlist", systemImage: "trash")
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("Playlist options")
+                }
+            }
+            .alert("Rename playlist", isPresented: $showRename) {
+                TextField("Name", text: $renameText)
+                Button("Save") {
+                    Task { try? await app.client?.renamePlaylist(id: playlist.id, name: renameText) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .confirmationDialog("Delete this playlist?", isPresented: $confirmDelete,
+                                titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        try? await app.client?.deletePlaylist(id: playlist.id)
+                        dismiss()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
             }
         }
         .navigationTitle(playlist.name)
@@ -728,8 +962,15 @@ struct ArtistDetail: View {
     var artist: Artist
     @EnvironmentObject var app: AppState
     @State private var full: Artist?
+    @State private var topSongs: [Song] = []
+    @State private var info: ArtistInfo?
+    @State private var starred: Bool?
     var body: some View {
-        Loadable { full = try await app.client?.artist(id: artist.id) } content: {
+        Loadable {
+            full = try await app.client?.artist(id: artist.id)
+            topSongs = (try? await app.client?.topSongs(artist: artist.name, count: 10)) ?? []
+            info = try? await app.client?.artistInfo(id: artist.id)
+        } content: {
             ScrollView {
                 VStack(spacing: 18) {
                     header(cover: artist.coverArt, title: artist.name,
@@ -751,7 +992,67 @@ struct ArtistDetail: View {
                         }
                     }
                     .padding(.horizontal, 18)
+                    if !topSongs.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Top Songs").font(.outro(20, weight: .heavy))
+                                .foregroundStyle(Palette.textPrimary)
+                            PlayShuffleBar(songs: topSongs)
+                            ForEach(Array(topSongs.enumerated()), id: \.element.id) { i, song in
+                                Button {
+                                    haptic(); app.player.play(songs: topSongs, startAt: i)
+                                } label: { SongRow(song: song) }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                    if let bio = info?.biography, !bio.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("About").font(.outro(20, weight: .heavy))
+                                .foregroundStyle(Palette.textPrimary)
+                            Text(bio.replacingOccurrences(
+                                    of: "<[^>]+>", with: "", options: .regularExpression))
+                                .font(.outro(14)).foregroundStyle(Palette.textSecondary)
+                        }
+                        .padding(.horizontal, 18)
+                    }
+                    if let similar = info?.similarArtist, !similar.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Related Artists").font(.outro(20, weight: .heavy))
+                                .foregroundStyle(Palette.textPrimary)
+                                .padding(.horizontal, 18)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                LazyHStack(spacing: 16) {
+                                    ForEach(similar) { other in
+                                        NavigationLink(value: other) {
+                                            VStack(spacing: 7) {
+                                                Artwork(coverArt: other.coverArt, size: 92, corner: 46)
+                                                Text(other.name).font(.outro(13, weight: .semibold))
+                                                    .foregroundStyle(Palette.textPrimary)
+                                                    .lineLimit(1).frame(width: 92)
+                                            }
+                                        }
+                                        .buttonStyle(PressScaleStyle())
+                                    }
+                                }
+                                .padding(.horizontal, 18)
+                            }
+                        }
+                    }
                     Color.clear.frame(height: 130)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        let now = !(starred ?? (artist.starred != nil))
+                        starred = now; haptic()
+                        Task { try? await app.client?.setStarredArtist(id: artist.id, starred: now) }
+                    } label: {
+                        Image(systemName: (starred ?? (artist.starred != nil)) ? "heart.fill" : "heart")
+                            .foregroundStyle(Palette.brass)
+                    }
+                    .accessibilityLabel("Love artist")
                 }
             }
         }
@@ -888,9 +1189,14 @@ struct SearchView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var app: AppState
+    @ObservedObject var settings = AppSettings.shared
+    @ObservedObject var downloads = DownloadManager.shared
     @State private var bitrate = 0
     @State private var scrobbling = true
     @State private var confirmLogout = false
+    @State private var exportURL: URL?
+    @State private var showImporter = false
+    @State private var importMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -899,6 +1205,23 @@ struct SettingsView: View {
                     LabeledContent("Server", value: app.credentials?.server ?? "—")
                     LabeledContent("Username", value: app.credentials?.username ?? "—")
                     Button("Sign out", role: .destructive) { confirmLogout = true }
+                }
+                Section("Downloads") {
+                    Toggle("Auto-download played songs", isOn: $settings.autoDownload)
+                    Toggle("Auto-download on Wi-Fi only", isOn: $settings.autoDownloadWiFiOnly)
+                        .disabled(!settings.autoDownload)
+                    Picker("Storage cap", selection: $settings.downloadCapGB) {
+                        Text("1 GB").tag(1.0)
+                        Text("2 GB").tag(2.0)
+                        Text("5 GB").tag(5.0)
+                        Text("10 GB").tag(10.0)
+                        Text("20 GB").tag(20.0)
+                        Text("Unlimited").tag(0.0)
+                    }
+                    LabeledContent("Downloaded",
+                                   value: "\(downloads.records.count) songs · \(byteString(downloads.totalBytes))")
+                    Text("Manual downloads are never removed by the cap. Oldest auto-downloads go first.")
+                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
                 }
                 Section("Streaming") {
                     Picker("Max bitrate", selection: $bitrate) {
@@ -910,16 +1233,66 @@ struct SettingsView: View {
                         Text("96 kbps").tag(96)
                     }
                     .onChange(of: bitrate) { _, v in app.player.maxBitrate = v }
-                    Text("Applies to songs started after the change. Lower bitrates transcode on the server — handy on cellular.")
-                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
                 }
                 Section("Playback") {
                     Toggle("Scrobble plays to server", isOn: $scrobbling)
                         .onChange(of: scrobbling) { _, v in app.player.scrobbling = v }
+                    Picker("ReplayGain", selection: $settings.replayGainMode) {
+                        Text("Off").tag("off")
+                        Text("Track").tag("track")
+                        Text("Album").tag("album")
+                    }
+                    Picker("Fade transition", selection: $settings.crossfadeSeconds) {
+                        Text("Off").tag(0.0)
+                        Text("2 seconds").tag(2.0)
+                        Text("4 seconds").tag(4.0)
+                        Text("6 seconds").tag(6.0)
+                    }
+                    Picker("Equalizer preset", selection: $settings.eqPreset) {
+                        Text("Flat").tag("flat")
+                        Text("Bass boost").tag("bass")
+                        Text("Vocal").tag("vocal")
+                        Text("Treble").tag("treble")
+                        Text("Punjabi pop").tag("punjabi")
+                    }
+                    Text("EQ presets apply where the audio pipeline supports them; ReplayGain volume matching always applies.")
+                        .font(.outro(12)).foregroundStyle(Palette.textSecondary)
                     LabeledContent("Speed", value: String(format: "%.2g×", app.player.speed))
                 }
+                Section("Appearance") {
+                    Picker("Album grid", selection: $settings.gridColumns) {
+                        Text("Large").tag(2)
+                        Text("Compact").tag(3)
+                    }
+                }
+                Section("Storage") {
+                    LabeledContent("Artwork cache", value: byteString(ArtworkCache.diskBytes()))
+                    Button("Clear artwork cache") {
+                        ArtworkCache.clearDisk(); haptic()
+                    }
+                }
+                Section("Backup") {
+                    Button("Export settings") {
+                        if let data = settings.exportData() {
+                            let url = FileManager.default.temporaryDirectory
+                                .appendingPathComponent("outro-settings.json")
+                            try? data.write(to: url)
+                            exportURL = url
+                        }
+                    }
+                    if let exportURL {
+                        ShareLink(item: exportURL) {
+                            Label("Share outro-settings.json", systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button("Import settings…") { showImporter = true }
+                    if let importMessage {
+                        Text(importMessage).font(.outro(12))
+                            .foregroundStyle(Palette.textSecondary)
+                    }
+                }
                 Section("About") {
-                    LabeledContent("Version", value: "0.2")
+                    LabeledContent("Version", value: "0.4.0")
                     Text("Outro for iOS — companion to Outro for Android. No casting, no Party: system AirPlay does that job.")
                         .font(.outro(12)).foregroundStyle(Palette.textSecondary)
                 }
@@ -936,6 +1309,21 @@ struct SettingsView: View {
                                 titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { app.logout() }
                 Button("Cancel", role: .cancel) {}
+            }
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url), settings.importData(data) {
+                        importMessage = "Settings imported."
+                        haptic(.medium)
+                    } else {
+                        importMessage = "That file wasn't an Outro settings export."
+                    }
+                case .failure:
+                    importMessage = "Import cancelled."
+                }
             }
         }
     }
