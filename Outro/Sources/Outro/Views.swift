@@ -51,13 +51,13 @@ struct MainTabs: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             TabView {
-                HomeView()
+                HomeView().miniPlayerClearance(app.player.current != nil)
                     .tabItem { Label("Home", systemImage: "house.fill") }
-                LibraryView()
+                LibraryView().miniPlayerClearance(app.player.current != nil)
                     .tabItem { Label("Library", systemImage: "music.note.list") }
-                SearchView()
+                SearchView().miniPlayerClearance(app.player.current != nil)
                     .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                SettingsView()
+                SettingsView().miniPlayerClearance(app.player.current != nil)
                     .tabItem { Label("Settings", systemImage: "gearshape.fill") }
             }
             if app.player.current != nil {
@@ -81,6 +81,17 @@ struct MainTabs: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(.ultraThinMaterial)
+        }
+    }
+}
+
+extension View {
+    /// Reserve scroll room under the floating mini-player so last rows /
+    /// rail titles can always scroll clear of it (all tabs, pushed
+    /// destinations included via safe-area propagation).
+    func miniPlayerClearance(_ playing: Bool) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: playing ? 82 : 0)
         }
     }
 }
@@ -311,7 +322,7 @@ struct SongList: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Palette.midnight)
-        .contentMargins(.bottom, 130, for: .scrollContent)
+        .contentMargins(.bottom, 28, for: .scrollContent)
     }
 }
 
@@ -387,7 +398,7 @@ struct HomeView: View {
                                 }
                                 .padding(.horizontal, 18)
                             }
-                            Color.clear.frame(height: 130)
+                            Color.clear.frame(height: 28)
                         }
                         .padding(.top, 8)
                     }
@@ -430,7 +441,7 @@ struct HomeView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Color.clear.frame(height: 130)
+                Color.clear.frame(height: 28)
             }
             .padding(18)
         }
@@ -615,7 +626,7 @@ struct LibraryView: View {
                         .buttonStyle(.plain)
                         Divider().overlay(Palette.card).padding(.leading, 58)
                     }
-                    Color.clear.frame(height: 130)
+                    Color.clear.frame(height: 28)
                 }
                 .padding(.horizontal, 18).padding(.top, 10)
             }
@@ -702,7 +713,7 @@ struct PlaylistsView: View {
                     .listRowSeparatorTint(Palette.card)
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 130, for: .scrollContent)
+                .contentMargins(.bottom, 28, for: .scrollContent)
             }
         }
         .navigationTitle("Playlists")
@@ -764,7 +775,7 @@ struct ArtistsView: View {
                 .listRowSeparatorTint(Palette.card)
             }
             .listStyle(.plain).scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 130, for: .scrollContent)
+            .contentMargins(.bottom, 28, for: .scrollContent)
         }
         .navigationTitle("Artists")
         .searchable(text: $filter, prompt: "Filter artists")
@@ -806,7 +817,7 @@ struct AlbumsView: View {
                     }
                 }
                 .padding(18)
-                Color.clear.frame(height: 130)
+                Color.clear.frame(height: 28)
             }
         }
         .navigationTitle("Albums")
@@ -853,7 +864,7 @@ struct RecentlyAddedView: View {
                     }
                 }
                 .padding(18)
-                Color.clear.frame(height: 130)
+                Color.clear.frame(height: 28)
             }
         }
         .navigationTitle("Recently Added")
@@ -914,7 +925,7 @@ struct GenresView: View {
                 .listRowSeparatorTint(Palette.card)
             }
             .listStyle(.plain).scrollContentBackground(.hidden)
-            .contentMargins(.bottom, 130, for: .scrollContent)
+            .contentMargins(.bottom, 28, for: .scrollContent)
         }
         .navigationTitle("Genres")
     }
@@ -1043,7 +1054,7 @@ struct PlaylistDetail: View {
                     }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
-                .contentMargins(.bottom, 130, for: .scrollContent)
+                .contentMargins(.bottom, 28, for: .scrollContent)
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -1164,7 +1175,7 @@ struct ArtistDetail: View {
                             }
                         }
                     }
-                    Color.clear.frame(height: 130)
+                    Color.clear.frame(height: 28)
                 }
             }
             .toolbar {
@@ -1300,7 +1311,7 @@ struct SearchView: View {
                         }
                     }
                     .listStyle(.plain).scrollContentBackground(.hidden)
-                    .contentMargins(.bottom, 130, for: .scrollContent)
+                    .contentMargins(.bottom, 28, for: .scrollContent)
                 }
             }
             .background(Palette.midnight)
