@@ -43,12 +43,20 @@ extension Color {
         UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
         return String(format: "%02X%02X%02X", Int(r * 255), Int(g * 255), Int(b * 255))
     }
-    /// Black or white, whichever reads on this colour.
+    /// Black or white, whichever has the higher WCAG contrast ratio
+    /// against this colour (gamma-corrected relative luminance — a plain
+    /// weighted sum misjudges saturated accents like Rose/Crimson).
     var onColor: Color {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(self).getRed(&r, green: &g, blue: &b, alpha: &a)
-        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        return luminance > 0.45 ? Color(red: 0.08, green: 0.06, blue: 0.02) : .white
+        func lin(_ c: CGFloat) -> Double {
+            let c = Double(c)
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        let vsBlack = (luminance + 0.05) / 0.05
+        let vsWhite = 1.05 / (luminance + 0.05)
+        return vsBlack >= vsWhite ? Color(red: 0.05, green: 0.04, blue: 0.02) : .white
     }
 }
 
@@ -139,6 +147,28 @@ struct LitButtonStyle: ButtonStyle {
                     radius: configuration.isPressed ? 6 : 14, y: 5)
             .scaleEffect(configuration.isPressed ? 0.965 : 1)
             .animation(.spring(response: 0.32, dampingFraction: 0.82), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    /// Lit gradient pill background for non-button labels (previews).
+    /// `.buttonStyle(LitButtonStyle())` on a Label renders NO background,
+    /// which left on-accent text unreadable on dark glass.
+    func litPill(base: Color = Palette.brass) -> some View {
+        background(
+            ZStack {
+                Capsule().fill(LinearGradient(
+                    colors: [base.opacity(1.15), base, base.opacity(0.82)],
+                    startPoint: .top, endPoint: .bottom))
+                Capsule().fill(LinearGradient(
+                    colors: [Color.white.opacity(0.38), .clear],
+                    startPoint: .top, endPoint: .center)).padding(1)
+                Capsule().strokeBorder(LinearGradient(
+                    colors: [Color.white.opacity(0.55), Color.black.opacity(0.28)],
+                    startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+        )
+        .shadow(color: base.opacity(0.45), radius: 14, y: 5)
     }
 }
 
