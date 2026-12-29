@@ -50,7 +50,10 @@ final class PlayerEngine: ObservableObject {
     @Published var duration: Double = 0
     @Published var shuffleOn = false
     @Published var repeatMode: RepeatMode = .off
-    @Published var speed: Float = 1.0
+    @Published var speed: Float = {
+        let saved = UserDefaults.standard.float(forKey: "playbackSpeed")
+        return saved > 0 ? saved : 1.0
+    }()
     @Published var isBuffering = false
     @Published var errorMessage: String?
     @Published var sleepMinutes: Int = 0          // 0 = off
@@ -61,6 +64,15 @@ final class PlayerEngine: ObservableObject {
     private var crossfadeArmedFor: String?
 
     var current: Song? { queue.indices.contains(index) ? queue[index] : nil }
+    var nextSong: Song? {
+        if queue.indices.contains(index + 1) { return queue[index + 1] }
+        if repeatMode == .all, queue.count > 1 { return queue.first }
+        return nil
+    }
+    var upcoming: [Song] {
+        index + 1 < queue.count ? Array(queue[(index + 1)...]) : []
+    }
+    var upcomingDuration: Double { upcoming.reduce(0) { $0 + $1.durationSeconds } }
     var maxBitrate: Int {
         get { UserDefaults.standard.integer(forKey: "maxBitrate") }
         set { UserDefaults.standard.set(newValue, forKey: "maxBitrate") }
@@ -177,9 +189,29 @@ final class PlayerEngine: ObservableObject {
 
     func playNext(_ song: Song) {
         if queue.isEmpty { play(songs: [song]); return }
+        // No duplicates in Playing Next: move an existing upcoming copy.
+        if index + 1 < queue.count,
+           let existing = queue[(index + 1)...].firstIndex(where: { $0.id == song.id }) {
+            queue.remove(at: existing)
+        }
         queue.insert(song, at: min(index + 1, queue.count))
         rebuildUpcoming()
         persistQueue()
+    }
+    func clearUpcoming() {
+        guard index + 1 < queue.count else { return }
+        queue = Array(queue[...index])
+        rebuildUpcoming()
+        persistQueue()
+    }
+    func removeUpcoming(at offsets: IndexSet) {
+        // Offsets are relative to the upcoming slice.
+        let absolute = IndexSet(offsets.map { $0 + index + 1 })
+        removeFromQueue(at: absolute)
+    }
+    func moveUpcoming(from source: IndexSet, to destination: Int) {
+        let absSource = IndexSet(source.map { $0 + index + 1 })
+        moveInQueue(from: absSource, to: destination + index + 1)
     }
     func addToQueue(_ song: Song) {
         if queue.isEmpty { play(songs: [song]); return }
@@ -257,6 +289,7 @@ final class PlayerEngine: ObservableObject {
     }
     func setSpeed(_ rate: Float) {
         speed = rate
+        UserDefaults.standard.set(rate, forKey: "playbackSpeed")
         if isPlaying { avPlayer.rate = rate }
         updateNowPlaying()
     }
@@ -300,6 +333,12 @@ final class PlayerEngine: ObservableObject {
             itemSong[ObjectIdentifier(item)] = song.id
             EQTap.attach(to: item, preset: AppSettings.shared.eqPreset)
             return item
+        }
+        if AppSettings.shared.offlineMode {
+            if song.id == current?.id {
+                errorMessage = "\(song.title) isn't downloaded. Turn off Offline mode in Settings to stream it."
+            }
+            return nil
         }
         guard let client, let url = client.streamURL(songId: song.id, maxBitrate: maxBitrate)
         else { return nil }
