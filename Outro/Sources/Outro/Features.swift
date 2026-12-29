@@ -428,7 +428,7 @@ struct LovedView: View {
                             ForEach(albums) { album in
                                 NavigationLink(value: album) {
                                     VStack(alignment: .leading, spacing: 7) {
-                                        Artwork(coverArt: album.coverArt, size: 164, corner: 16)
+                                        SquareArtwork(coverArt: album.coverArt, corner: 16)
                                         Text(album.name).font(.outro(14, weight: .semibold))
                                             .foregroundStyle(Palette.textPrimary).lineLimit(1)
                                         Text(album.artist ?? "").font(.outro(12))

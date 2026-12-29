@@ -251,6 +251,19 @@ struct Artwork: View {
     }
 }
 
+/// Square artwork that fills the width it is offered (grid cells,
+/// hero cards) instead of forcing a fixed size wider than its cell.
+struct SquareArtwork: View {
+    var coverArt: String?
+    var corner: CGFloat = 16
+    var body: some View {
+        GeometryReader { geo in
+            Artwork(coverArt: coverArt, size: geo.size.width, corner: corner)
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+}
+
 /// Animated EQ bars for the now-playing row.
 struct EQBars: View {
     var playing: Bool
@@ -310,6 +323,8 @@ struct MarqueeText: View {
                 .frame(width: geo.size.width, alignment: .leading)
                 .clipped()
                 .onChange(of: text) { _, _ in start(overflow: overflow) }
+                .onChange(of: textWidth) { _, _ in start(overflow: overflow) }
+                .onChange(of: geo.size.width) { _, _ in start(overflow: overflow) }
                 .onAppear { start(overflow: overflow) }
         }
         .frame(height: 34)

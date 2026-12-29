@@ -1,5 +1,32 @@
 import Foundation
 
+/// Pure layout arithmetic shared by views and Tests. Every fixed-size
+/// element must derive from the container width, never exceed it:
+/// a 520pt background artwork once sized the whole player ZStack to
+/// 520pt on a 402pt screen, clipping ~59pt off each edge.
+enum LayoutMath {
+    /// Player content column: screen width, capped for large screens.
+    static func playerContentWidth(container: Double) -> Double {
+        min(container, 520)
+    }
+    /// Inner width after horizontal padding.
+    static func innerWidth(container: Double, padding: Double) -> Double {
+        max(0, container - 2 * padding)
+    }
+    /// Waveform bar width so bars+spacing exactly fill `width`.
+    static func waveformBarWidth(width: Double, bars: Int, spacing: Double) -> Double {
+        guard bars > 0 else { return 0 }
+        return max(0, (width - Double(bars - 1) * spacing) / Double(bars))
+    }
+    /// Transport row natural width (shuffle/prev/play/next/repeat).
+    static let transportWidth: Double = 44 + 52 + 82 + 52 + 44 + 4 * 12
+    /// Grid cell width for `columns` with page padding + spacing.
+    static func gridCellWidth(container: Double, columns: Int,
+                              padding: Double, spacing: Double) -> Double {
+        max(0, (container - 2 * padding - Double(columns - 1) * spacing) / Double(columns))
+    }
+}
+
 
 // MARK: - Resilient decoding
 // Navidrome/Subsonic JSON is polymorphic in the wild: a one-item list may

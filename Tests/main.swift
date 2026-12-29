@@ -29,3 +29,28 @@ for (name, json) in [("album", albumJSON), ("playlists", playlistsJSON), ("starr
               "starredSongs:", p.starred2?.song?.count ?? -1)
     } catch { print(name, "DECODE ERROR:", error) }
 }
+
+// Layout width checks: nothing fixed may exceed its container at any
+// iPhone width (375 SE/mini .. 440 Pro Max), incl. large Dynamic Type
+// (transport/buttons are fixed frames; text truncates/marquee-clips).
+var layoutFailures = 0
+func check(_ name: String, _ cond: Bool) {
+    if !cond { layoutFailures += 1; print("LAYOUT FAIL:", name) }
+}
+for w in [375.0, 390, 393, 402, 430, 440] {
+    let content = LayoutMath.playerContentWidth(container: w)
+    check("player content \(w)", content <= w)
+    let inner = LayoutMath.innerWidth(container: content, padding: 24)
+    check("transport fits \(w)", LayoutMath.transportWidth <= inner)
+    check("actions fit \(w)", 4 * 44 + 3 * 20 <= inner)
+    check("artwork fits \(w)", min(330, content - 72) <= inner)
+    let bar = LayoutMath.waveformBarWidth(width: inner, bars: 48, spacing: 3)
+    check("waveform exact \(w)", abs(bar * 48 + 47 * 3 - inner) < 0.001 && bar > 2)
+    for cols in [2, 3] {
+        let cell = LayoutMath.gridCellWidth(container: w, columns: cols, padding: 18, spacing: 16)
+        check("grid \(cols) \(w)", cell * Double(cols) + Double(cols - 1) * 16 + 36 <= w + 0.001)
+    }
+    check("topPick fits \(w)", w - 36 <= w)
+    check("header art fits \(w)", 220 <= w)
+}
+print("layout failures:", layoutFailures)

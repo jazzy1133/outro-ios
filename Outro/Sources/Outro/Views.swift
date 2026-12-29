@@ -453,8 +453,7 @@ struct HomeView: View {
 
     private func topPick(_ album: Album) -> some View {
         ZStack(alignment: .bottomLeading) {
-            Artwork(coverArt: album.coverArt, size: 362, corner: 22)
-                .frame(maxWidth: .infinity)
+            SquareArtwork(coverArt: album.coverArt, corner: 22)
             LinearGradient(colors: [.clear, .black.opacity(0.82)],
                            startPoint: .center, endPoint: .bottom)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
@@ -805,8 +804,7 @@ struct AlbumsView: View {
                     ForEach(sorted(albums)) { album in
                         NavigationLink(value: album) {
                             VStack(alignment: .leading, spacing: 7) {
-                                Artwork(coverArt: album.coverArt,
-                                        size: settings.gridColumns == 3 ? 108 : 164, corner: 16)
+                                SquareArtwork(coverArt: album.coverArt, corner: 16)
                                 Text(album.name).font(.outro(14, weight: .semibold))
                                     .foregroundStyle(Palette.textPrimary).lineLimit(1)
                                 Text(album.artist ?? "").font(.outro(12))
@@ -852,8 +850,7 @@ struct RecentlyAddedView: View {
                     ForEach(albums) { album in
                         NavigationLink(value: album) {
                             VStack(alignment: .leading, spacing: 7) {
-                                Artwork(coverArt: album.coverArt,
-                                        size: settings.gridColumns == 3 ? 108 : 164, corner: 16)
+                                SquareArtwork(coverArt: album.coverArt, corner: 16)
                                 Text(album.name).font(.outro(14, weight: .semibold))
                                     .foregroundStyle(Palette.textPrimary).lineLimit(1)
                                 Text(album.artist ?? "").font(.outro(12))
@@ -1117,7 +1114,7 @@ struct ArtistDetail: View {
                         ForEach(full?.album ?? []) { album in
                             NavigationLink(value: album) {
                                 VStack(alignment: .leading, spacing: 7) {
-                                    Artwork(coverArt: album.coverArt, size: 164, corner: 16)
+                                    SquareArtwork(coverArt: album.coverArt, corner: 16)
                                     Text(album.name).font(.outro(14, weight: .semibold))
                                         .foregroundStyle(Palette.textPrimary).lineLimit(1)
                                     Text(album.year.map(String.init) ?? "")

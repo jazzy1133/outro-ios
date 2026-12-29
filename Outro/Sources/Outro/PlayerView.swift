@@ -128,27 +128,32 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let song = app.player.current {
-                Artwork(coverArt: song.coverArt, size: 520, corner: 0)
-                    .scaleEffect(1.6)
-                    .blur(radius: 70)
-                    .opacity(0.38)
-                    .ignoresSafeArea()
-                    .animation(.easeInOut(duration: 0.6), value: song.id)
+                // Container-sized backdrop. A fixed 520pt artwork here
+                // sized the whole ZStack to 520pt, overflowing every
+                // iPhone width and clipping title/waveform/queue.
+                GeometryReader { geo in
+                    Artwork(coverArt: song.coverArt,
+                            size: max(geo.size.width, geo.size.height), corner: 0)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                }
+                .blur(radius: 70)
+                .opacity(0.38)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .animation(.easeInOut(duration: 0.6), value: song.id)
                 LinearGradient(colors: [.black.opacity(0.25), .black.opacity(0.78)],
                                startPoint: .top, endPoint: .bottom)
                     .ignoresSafeArea()
             }
             if let song = app.player.current {
                 GeometryReader { geo in
-                // Content is hard-constrained to the sheet width (capped
-                // for large screens). Before, the transport row's natural
-                // width (~394pt) sized the whole column and everything
-                // centred in it clipped off both screen edges.
-                let contentWidth = min(geo.size.width, 520)
+                let contentWidth = LayoutMath.playerContentWidth(
+                    container: Double(geo.size.width))
                 ScrollView {
                     VStack(spacing: 20) {
                         Artwork(coverArt: song.coverArt,
-                                size: min(330, contentWidth - 72), corner: 24)
+                                size: min(330, CGFloat(contentWidth) - 72), corner: 24)
                             .matchedGeometryEffect(id: "hero-art", in: namespace)
                             .scaleEffect(app.player.isPlaying || reduceMotion ? 1 : 0.94)
                             .animation(.spring(response: 0.5, dampingFraction: 0.85),
@@ -177,7 +182,7 @@ struct PlayerView: View {
                         Color.clear.frame(height: 30)
                     }
                     .padding(.horizontal, 24)
-                    .frame(width: contentWidth)
+                    .frame(width: CGFloat(contentWidth))
                     .frame(maxWidth: .infinity)
                 }
                 }
@@ -284,12 +289,13 @@ struct PlayerView: View {
                         Text(next.artist ?? "").font(.outro(12))
                             .foregroundStyle(Palette.textSecondary).lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
                     Artwork(coverArt: next.coverArt, size: 44, corner: 9)
                     Image(systemName: "list.bullet")
                         .foregroundStyle(Palette.textSecondary)
                 }
                 .padding(14)
+                .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -310,7 +316,7 @@ struct PlayerView: View {
                         let filled = Double(i) / Double(bars) <= elapsed / duration
                         Capsule()
                             .fill(filled ? Palette.brass : Palette.textSecondary.opacity(0.35))
-                            .frame(width: max(2, (geo.size.width - CGFloat(bars - 1) * 3) / CGFloat(bars)),
+                            .frame(width: CGFloat(LayoutMath.waveformBarWidth(width: Double(geo.size.width), bars: bars, spacing: 3)),
                                    height: heights[i])
                     }
                 }
