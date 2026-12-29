@@ -177,7 +177,7 @@ struct SettingsView: View {
             Label("Play", systemImage: "play.fill")
                 .font(.outro(14, weight: .bold)).foregroundStyle(Palette.onBrass)
                 .padding(.horizontal, 20).padding(.vertical, 10)
-                .buttonStyle(LitButtonStyle(base: Palette.brass))
+                .litPill(base: Palette.brass)
                 .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 7) {
                 Capsule().fill(Palette.elevated).frame(height: 5)
@@ -387,7 +387,7 @@ struct SettingsView: View {
     private var aboutSection: some View {
         Section("About") {
             LabeledContent {
-                Text("0.5.0")
+                Text("0.5.1")
             } label: {
                 Label { Text("Version") } icon: { SettingIcon(icon: "info.circle.fill") }
             }
