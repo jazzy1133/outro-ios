@@ -507,6 +507,7 @@ struct Loadable<Content: View>: View {
         .task(id: nonce) {
             loading = true; error = nil
             do { try await load() }
+            catch is CancellationError { return }
             catch { self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
             loading = false
         }
@@ -517,7 +518,8 @@ struct PlaylistsView: View {
     @EnvironmentObject var app: AppState
     @State private var playlists: [Playlist] = []
     var body: some View {
-        Loadable { playlists = try await app.client?.playlists() ?? [] } content: {
+        Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
+            playlists = try await client.playlists() } content: {
             if playlists.isEmpty {
                 EmptyState(icon: "music.note.list", title: "No playlists yet",
                            message: "Playlists from your server will show up here.")
@@ -686,12 +688,13 @@ struct AlbumDetail: View {
     @EnvironmentObject var app: AppState
     @State private var full: Album?
     var body: some View {
-        Loadable { full = try await app.client?.album(id: album.id) } content: {
+        Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
+            full = try await client.album(id: album.id) } content: {
             let songs = full?.song ?? []
             VStack(spacing: 0) {
                 header(cover: album.coverArt, title: album.name,
                        subtitle: album.artist ?? "",
-                       meta: "\(songs.count) songs" + (album.year.map { " · \($0)" } ?? ""))
+                       meta: "\(songs.isEmpty ? (album.songCount ?? 0) : songs.count) songs" + (album.year.map { " · \($0)" } ?? ""))
                 PlayShuffleBar(songs: songs).padding(.horizontal, 18).padding(.bottom, 10)
                 SongList(songs: songs, showArtwork: false)
             }
@@ -706,11 +709,12 @@ struct PlaylistDetail: View {
     @EnvironmentObject var app: AppState
     @State private var full: Playlist?
     var body: some View {
-        Loadable { full = try await app.client?.playlist(id: playlist.id) } content: {
+        Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
+            full = try await client.playlist(id: playlist.id) } content: {
             let songs = full?.entry ?? []
             VStack(spacing: 0) {
                 header(cover: playlist.coverArt, title: playlist.name,
-                       subtitle: "Playlist", meta: "\(songs.count) songs")
+                       subtitle: "Playlist", meta: "\(songs.isEmpty ? (playlist.songCount ?? 0) : songs.count) songs")
                 PlayShuffleBar(songs: songs).padding(.horizontal, 18).padding(.bottom, 10)
                 SongList(songs: songs)
             }
