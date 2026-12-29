@@ -124,6 +124,7 @@ struct PlayerView: View {
     @ObservedObject var downloads = DownloadManager.shared
 
     var body: some View {
+        NavigationStack {
         ZStack {
             Color.black.ignoresSafeArea()
             if let song = app.player.current {
@@ -138,9 +139,16 @@ struct PlayerView: View {
                     .ignoresSafeArea()
             }
             if let song = app.player.current {
+                GeometryReader { geo in
+                // Content is hard-constrained to the sheet width (capped
+                // for large screens). Before, the transport row's natural
+                // width (~394pt) sized the whole column and everything
+                // centred in it clipped off both screen edges.
+                let contentWidth = min(geo.size.width, 520)
                 ScrollView {
                     VStack(spacing: 20) {
-                        Artwork(coverArt: song.coverArt, size: 330, corner: 24)
+                        Artwork(coverArt: song.coverArt,
+                                size: min(330, contentWidth - 72), corner: 24)
                             .matchedGeometryEffect(id: "hero-art", in: namespace)
                             .scaleEffect(app.player.isPlaying || reduceMotion ? 1 : 0.94)
                             .animation(.spring(response: 0.5, dampingFraction: 0.85),
@@ -148,20 +156,14 @@ struct PlayerView: View {
                             .padding(.top, 26)
                         VStack(spacing: 5) {
                             MarqueeText(text: song.title, font: .outro(24, weight: .heavy))
-                            Text(song.artist ?? "Unknown artist")
-                                .font(.outro(16, weight: .semibold))
-                                .foregroundStyle(Palette.brass).lineLimit(1)
-                            if let album = song.album {
-                                Text(album).font(.outro(13))
-                                    .foregroundStyle(Palette.textSecondary).lineLimit(1)
-                            }
+                            artistLink(song: song)
+                            albumLink(song: song)
                         }
-                        .padding(.horizontal, 30)
+                        .frame(maxWidth: .infinity)
                         .id(song.id)
                         .transition(.opacity.combined(with: .offset(y: 8)))
 
                         waveform(song: song)
-                            .padding(.horizontal, 30)
 
                         transport
                         actions(song: song)
@@ -170,11 +172,14 @@ struct PlayerView: View {
                             LyricsView(song: song)
                                 .frame(height: 430)
                                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                                .padding(.horizontal, 14)
                                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
                         Color.clear.frame(height: 30)
                     }
+                    .padding(.horizontal, 24)
+                    .frame(width: contentWidth)
+                    .frame(maxWidth: .infinity)
+                }
                 }
                 .animation(.easeInOut(duration: 0.3), value: song.id)
                 .animation(.spring(response: 0.5, dampingFraction: 0.88), value: showLyrics)
@@ -185,6 +190,18 @@ struct PlayerView: View {
                 EmptyState(icon: "music.note", title: "Nothing playing",
                            message: "Pick a song and it will show up here.")
             }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(for: PlayerDestination.self) { dest in
+            switch dest {
+            case .artist(let artist): ArtistDetail(artist: artist)
+            case .artistSongs(let name): ArtistSongsView(name: name)
+            case .album(let album): AlbumDetail(album: album)
+            }
+        }
+        .navigationDestination(for: Album.self) { AlbumDetail(album: $0) }
+        .navigationDestination(for: Artist.self) { ArtistDetail(artist: $0) }
+        .navigationDestination(for: Playlist.self) { PlaylistDetail(playlist: $0) }
         }
         .sheet(isPresented: $showQueue) {
             QueueView()
@@ -199,6 +216,56 @@ struct PlayerView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(app.player.errorMessage ?? "")
+        }
+    }
+
+    /// Artist name -> more songs by the FIRST credited artist.
+    @ViewBuilder private func artistLink(song: Song) -> some View {
+        if let full = song.artist, let first = song.firstArtistName {
+            let dest: PlayerDestination = song.artistId.map {
+                .artist(Artist(id: $0, name: first))
+            } ?? .artistSongs(first)
+            NavigationLink(value: dest) {
+                HStack(spacing: 4) {
+                    Text(full).font(.outro(16, weight: .semibold))
+                        .foregroundStyle(Palette.brass).lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Palette.brass.opacity(0.7))
+                }
+                .padding(.vertical, 3).padding(.horizontal, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("More songs by \(first)")
+        } else {
+            Text("Unknown artist").font(.outro(16, weight: .semibold))
+                .foregroundStyle(Palette.brass).lineLimit(1)
+        }
+    }
+
+    /// Album name -> album screen (playback keeps running).
+    @ViewBuilder private func albumLink(song: Song) -> some View {
+        if let album = song.album, let albumId = song.albumId {
+            NavigationLink(value: PlayerDestination.album(
+                Album(id: albumId, name: album))) {
+                HStack(spacing: 4) {
+                    Text(album).font(.outro(13))
+                        .foregroundStyle(Palette.textSecondary).lineLimit(1)
+                        .truncationMode(.tail)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Palette.textSecondary.opacity(0.7))
+                }
+                .padding(.vertical, 3).padding(.horizontal, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .accessibilityLabel("Open album \(album)")
+        } else if let album = song.album {
+            Text(album).font(.outro(13))
+                .foregroundStyle(Palette.textSecondary).lineLimit(1)
         }
     }
 
@@ -227,7 +294,6 @@ struct PlayerView: View {
             }
             .buttonStyle(.plain)
             .glass(corner: 18)
-            .padding(.horizontal, 18)
             .accessibilityLabel("Playing next: \(next.title). Open queue.")
         }
     }
@@ -244,7 +310,7 @@ struct PlayerView: View {
                         let filled = Double(i) / Double(bars) <= elapsed / duration
                         Capsule()
                             .fill(filled ? Palette.brass : Palette.textSecondary.opacity(0.35))
-                            .frame(width: (geo.size.width - CGFloat(bars - 1) * 3) / CGFloat(bars),
+                            .frame(width: max(2, (geo.size.width - CGFloat(bars - 1) * 3) / CGFloat(bars)),
                                    height: heights[i])
                     }
                 }
@@ -288,7 +354,7 @@ struct PlayerView: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 30) {
+        HStack(spacing: 12) {
             Button {
                 haptic(); app.player.toggleShuffle()
             } label: {
@@ -355,7 +421,7 @@ struct PlayerView: View {
     }
 
     @ViewBuilder private func actions(song: Song) -> some View {
-        HStack(spacing: 26) {
+        HStack(spacing: 20) {
             Button {
                 haptic(.medium); app.player.toggleStarCurrent()
             } label: {
@@ -399,7 +465,7 @@ struct PlayerView: View {
             .buttonStyle(PressScaleStyle())
             .accessibilityLabel("Up next queue")
         }
-        HStack(spacing: 26) {
+        HStack(spacing: 20) {
             Button {
                 haptic()
                 withAnimation { showLyrics.toggle() }
@@ -643,5 +709,32 @@ struct QueueView: View {
         }
         .padding(.vertical, 3)
         .contentShape(Rectangle())
+    }
+}
+
+
+enum PlayerDestination: Hashable {
+    case artist(Artist)
+    case artistSongs(String)
+    case album(Album)
+}
+
+/// Fallback when a song carries no artistId: top songs by first artist.
+struct ArtistSongsView: View {
+    var name: String
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        Loadable { try await app.client?.topSongs(artist: name, count: 50) ?? [] }
+        content: { songs in
+            VStack(spacing: 0) {
+                header(cover: songs.first?.coverArt, title: name,
+                       subtitle: "Artist", meta: "\(songs.count) top songs")
+                PlayShuffleBar(songs: songs)
+                    .padding(.horizontal, 18).padding(.bottom, 10)
+                SongList(songs: songs)
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
