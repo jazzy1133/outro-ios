@@ -93,6 +93,17 @@ final class Diagnostics: ObservableObject {
     @Published var entries: [String] = []
     func record(_ line: String) {
         DispatchQueue.main.async {
+            // Collapse consecutive repeats into one "×N" line.
+            if let first = self.entries.first {
+                let base = first.replacingOccurrences(
+                    of: #" ×\d+$"#, with: "", options: .regularExpression)
+                if base == line {
+                    let n = Int(first.split(separator: "×").last?
+                        .trimmingCharacters(in: .whitespaces) ?? "") ?? 1
+                    self.entries[0] = "\(line) ×\(n + 1)"
+                    return
+                }
+            }
             self.entries.insert(line, at: 0)
             if self.entries.count > 30 { self.entries.removeLast() }
         }
@@ -149,7 +160,11 @@ final class SubsonicClient {
                     Diagnostics.shared.record("\(endpoint): DECODE ERROR \(error) (\(data.count) bytes)")
                     throw OutroError.decoding
                 }
-                Diagnostics.shared.record("\(endpoint): \(data.count)B albumSongs=\(env.response.album?.song?.count ?? -1) playlists=\(env.response.playlists?.playlist?.count ?? -1) starredSongs=\(env.response.starred2?.song?.count ?? -1) albums=\(env.response.albumList2?.album?.count ?? -1)")
+                // Routine fire-and-forget calls would flood the log and
+                // bury real problems; errors above still record.
+                if !["savePlayQueue.view", "scrobble.view", "ping.view"].contains(endpoint) {
+                    Diagnostics.shared.record("\(endpoint): \(data.count)B albumSongs=\(env.response.album?.song?.count ?? -1) playlists=\(env.response.playlists?.playlist?.count ?? -1) starredSongs=\(env.response.starred2?.song?.count ?? -1) albums=\(env.response.albumList2?.album?.count ?? -1)")
+                }
                 let p = env.response
                 if p.status != "ok" {
                     let code = p.error?.code ?? 0
