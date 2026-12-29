@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import CryptoKit
 import Security
 
@@ -85,6 +86,20 @@ final class Keychain {
     }
 }
 
+/// Last API calls, shown in Settings > Diagnostics so an empty screen is
+/// never silent: endpoint, payload size, decoded counts, decode errors.
+final class Diagnostics: ObservableObject {
+    static let shared = Diagnostics()
+    @Published var entries: [String] = []
+    func record(_ line: String) {
+        DispatchQueue.main.async {
+            self.entries.insert(line, at: 0)
+            if self.entries.count > 30 { self.entries.removeLast() }
+        }
+        NSLog("OutroDiag %@", line)
+    }
+}
+
 final class SubsonicClient {
     let credentials: Credentials
     private let salt: String
@@ -130,7 +145,11 @@ final class SubsonicClient {
                 }
                 let env: Envelope
                 do { env = try JSONDecoder().decode(Envelope.self, from: data) }
-                catch { throw OutroError.decoding }
+                catch {
+                    Diagnostics.shared.record("\(endpoint): DECODE ERROR \(error) (\(data.count) bytes)")
+                    throw OutroError.decoding
+                }
+                Diagnostics.shared.record("\(endpoint): \(data.count)B albumSongs=\(env.response.album?.song?.count ?? -1) playlists=\(env.response.playlists?.playlist?.count ?? -1) starredSongs=\(env.response.starred2?.song?.count ?? -1) albums=\(env.response.albumList2?.album?.count ?? -1)")
                 let p = env.response
                 if p.status != "ok" {
                     let code = p.error?.code ?? 0
