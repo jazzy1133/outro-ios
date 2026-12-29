@@ -255,6 +255,7 @@ struct PlaylistsBox: Decodable { var playlist: [Playlist]?
     }
 }
 struct SearchBox: Decodable { var artist: [Artist]?; var album: [Album]?; var song: [Song]?
+    init(artist: [Artist]? = nil, album: [Album]? = nil, song: [Song]? = nil) { self.artist = artist; self.album = album; self.song = song }
     enum CodingKeys: String, CodingKey { case artist, album, song }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -270,6 +271,7 @@ struct SongsBox: Decodable { var song: [Song]?
     }
 }
 struct StarredBox: Decodable { var artist: [Artist]?; var album: [Album]?; var song: [Song]?
+    init(artist: [Artist]? = nil, album: [Album]? = nil, song: [Song]? = nil) { self.artist = artist; self.album = album; self.song = song }
     enum CodingKeys: String, CodingKey { case artist, album, song }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
