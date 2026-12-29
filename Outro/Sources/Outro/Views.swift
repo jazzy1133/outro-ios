@@ -575,36 +575,38 @@ struct LibraryView: View {
     }
 }
 
-// Generic loader wrapper
-struct Loadable<Content: View>: View {
-    var load: () async throws -> Void
-    @ViewBuilder var content: () -> Content
-    @State private var loading = true
+// Generic loader wrapper. The loaded value is OWNED by Loadable and handed
+// to content as a parameter. (0.4.0 bug: load closures mutated the parent
+// view's @State through a captured struct copy from a non-isolated async
+// context; the writes were lost, so album tracks / playlists / favorites
+// rendered empty even though the same API calls worked from Home.)
+struct Loadable<Value, Content: View>: View {
+    var load: () async throws -> Value
+    @ViewBuilder var content: (Value) -> Content
+    @State private var value: Value?
     @State private var error: String?
     @State private var nonce = 0
     var body: some View {
         Group {
-            if loading { SkeletonRows() }
+            if let value { content(value) }
             else if let error { ErrorState(message: error) { nonce += 1 } }
-            else { content() }
+            else { SkeletonRows() }
         }
         .background(Palette.midnight)
         .task(id: nonce) {
-            loading = true; error = nil
-            do { try await load() }
+            error = nil
+            do { value = try await load() }
             catch is CancellationError { return }
             catch { self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription }
-            loading = false
         }
     }
 }
 
 struct PlaylistsView: View {
     @EnvironmentObject var app: AppState
-    @State private var playlists: [Playlist] = []
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
-            playlists = try await client.playlists() } content: {
+            return try await client.playlists() } content: { playlists in
             if playlists.isEmpty {
                 EmptyState(icon: "music.note.list", title: "No playlists yet",
                            message: "Playlists from your server will show up here.")
@@ -635,9 +637,9 @@ struct PlaylistsView: View {
 
 struct FavoritesView: View {
     @EnvironmentObject var app: AppState
-    @State private var songs: [Song] = []
     var body: some View {
-        Loadable { songs = try await app.client?.starred().song ?? [] } content: {
+        Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
+            return try await client.starred().song ?? [] } content: { songs in
             if songs.isEmpty {
                 EmptyState(icon: "heart", title: "No favorites yet",
                            message: "Tap the heart on any song and it lands here.")
@@ -654,9 +656,8 @@ struct FavoritesView: View {
 
 struct ArtistsView: View {
     @EnvironmentObject var app: AppState
-    @State private var artists: [Artist] = []
     var body: some View {
-        Loadable { artists = try await app.client?.artists() ?? [] } content: {
+        Loadable { try await app.client?.artists() ?? [] } content: { artists in
             List(artists) { artist in
                 NavigationLink(value: artist) {
                     HStack(spacing: 12) {
@@ -683,8 +684,7 @@ struct ArtistsView: View {
 struct AlbumsView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var settings = AppSettings.shared
-    @State private var albums: [Album] = []
-    private var sorted: [Album] {
+    private func sorted(_ albums: [Album]) -> [Album] {
         switch settings.albumSort {
         case "artist": return albums.sorted { ($0.artist ?? "") < ($1.artist ?? "") }
         case "year": return albums.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
@@ -694,14 +694,14 @@ struct AlbumsView: View {
     }
     var body: some View {
         Loadable {
-            albums = try await app.client?.albumList(
+            try await app.client?.albumList(
                 type: settings.albumSort == "recent" ? "newest" : "alphabeticalByName",
                 size: 500) ?? []
-        } content: {
+        } content: { albums in
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16),
                                          count: settings.gridColumns), spacing: 20) {
-                    ForEach(sorted) { album in
+                    ForEach(sorted(albums)) { album in
                         NavigationLink(value: album) {
                             VStack(alignment: .leading, spacing: 7) {
                                 Artwork(coverArt: album.coverArt,
@@ -743,8 +743,7 @@ struct AlbumsView: View {
 struct SongsView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var settings = AppSettings.shared
-    @State private var songs: [Song] = []
-    private var sorted: [Song] {
+    private func sorted(_ songs: [Song]) -> [Song] {
         switch settings.songSort {
         case "artist": return songs.sorted { ($0.artist ?? "") < ($1.artist ?? "") }
         case "album": return songs.sorted { ($0.album ?? "") < ($1.album ?? "") }
@@ -753,10 +752,10 @@ struct SongsView: View {
         }
     }
     var body: some View {
-        Loadable { songs = try await app.client?.randomSongs(size: 200) ?? [] } content: {
+        Loadable { try await app.client?.randomSongs(size: 200) ?? [] } content: { songs in
             VStack(spacing: 0) {
-                PlayShuffleBar(songs: sorted).padding(18)
-                SongList(songs: sorted)
+                PlayShuffleBar(songs: sorted(songs)).padding(18)
+                SongList(songs: sorted(songs))
             }
         }
         .navigationTitle("Songs")
@@ -778,9 +777,8 @@ struct SongsView: View {
 
 struct GenresView: View {
     @EnvironmentObject var app: AppState
-    @State private var genres: [Genre] = []
     var body: some View {
-        Loadable { genres = try await app.client?.genres() ?? [] } content: {
+        Loadable { try await app.client?.genres() ?? [] } content: { genres in
             List(genres) { genre in
                 NavigationLink(value: genre) {
                     HStack {
@@ -805,9 +803,8 @@ struct GenresView: View {
 struct GenreDetail: View {
     var genre: Genre
     @EnvironmentObject var app: AppState
-    @State private var songs: [Song] = []
     var body: some View {
-        Loadable { songs = try await app.client?.songsByGenre(genre.value) ?? [] } content: {
+        Loadable { try await app.client?.songsByGenre(genre.value) ?? [] } content: { songs in
             VStack(spacing: 0) {
                 PlayShuffleBar(songs: songs).padding(18)
                 SongList(songs: songs)
@@ -823,13 +820,12 @@ struct AlbumDetail: View {
     var album: Album
     @EnvironmentObject var app: AppState
     @ObservedObject var settings = AppSettings.shared
-    @State private var full: Album?
     @State private var showAdd = false
     @State private var starred: Bool?
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
-            full = try await client.album(id: album.id) } content: {
-            let songs = full?.song ?? []
+            return try await client.album(id: album.id) } content: { full in
+            let songs = full.song ?? []
             VStack(spacing: 0) {
                 header(cover: album.coverArt, title: album.name,
                        subtitle: album.artist ?? "",
@@ -876,15 +872,14 @@ struct PlaylistDetail: View {
     var playlist: Playlist
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) var dismiss
-    @State private var full: Playlist?
-    @State private var songs: [Song] = []
+    @State private var songs: [Song]?
     @State private var showRename = false
     @State private var renameText = ""
     @State private var confirmDelete = false
     var body: some View {
         Loadable { guard let client = app.client else { throw OutroError.network("Not connected.") }
-            full = try await client.playlist(id: playlist.id)
-            songs = full?.entry ?? [] } content: {
+            return try await client.playlist(id: playlist.id) } content: { full in
+            let songs = self.songs ?? full.entry ?? []
             VStack(spacing: 0) {
                 header(cover: playlist.coverArt, title: playlist.name,
                        subtitle: "Playlist", meta: "\(songs.count) songs")
@@ -902,7 +897,7 @@ struct PlaylistDetail: View {
                                 Task {
                                     try? await app.client?.removeFromPlaylist(
                                         playlistId: playlist.id, indexes: [i])
-                                    songs.remove(at: i)
+                                    self.songs = songs.enumerated().filter { $0.offset != i }.map(\.element)
                                 }
                                 haptic()
                             } label: { Label("Remove", systemImage: "minus.circle") }
@@ -961,16 +956,14 @@ struct PlaylistDetail: View {
 struct ArtistDetail: View {
     var artist: Artist
     @EnvironmentObject var app: AppState
-    @State private var full: Artist?
-    @State private var topSongs: [Song] = []
-    @State private var info: ArtistInfo?
     @State private var starred: Bool?
     var body: some View {
-        Loadable {
-            full = try await app.client?.artist(id: artist.id)
-            topSongs = (try? await app.client?.topSongs(artist: artist.name, count: 10)) ?? []
-            info = try? await app.client?.artistInfo(id: artist.id)
-        } content: {
+        Loadable { () async throws -> (Artist?, [Song], ArtistInfo?) in
+            let full = try await app.client?.artist(id: artist.id)
+            let topSongs = (try? await app.client?.topSongs(artist: artist.name, count: 10)) ?? []
+            let info = try? await app.client?.artistInfo(id: artist.id)
+            return (full, topSongs, info)
+        } content: { (full, topSongs, info) in
             ScrollView {
                 VStack(spacing: 18) {
                     header(cover: artist.coverArt, title: artist.name,
@@ -1191,6 +1184,7 @@ struct SettingsView: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var settings = AppSettings.shared
     @ObservedObject var downloads = DownloadManager.shared
+    @ObservedObject var diagnostics = Diagnostics.shared
     @State private var bitrate = 0
     @State private var scrobbling = true
     @State private var confirmLogout = false
@@ -1263,6 +1257,16 @@ struct SettingsView: View {
                     Picker("Album grid", selection: $settings.gridColumns) {
                         Text("Large").tag(2)
                         Text("Compact").tag(3)
+                    }
+                }
+                Section("Diagnostics") {
+                    if Diagnostics.shared.entries.isEmpty {
+                        Text("No API calls yet this session.")
+                            .font(.outro(12)).foregroundStyle(Palette.textSecondary)
+                    }
+                    ForEach(Array(Diagnostics.shared.entries.prefix(12).enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Palette.textSecondary)
                     }
                 }
                 Section("Storage") {
